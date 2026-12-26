@@ -15,6 +15,6 @@ Vite 已代理该路径。生产 Nginx 应把 `/_AMapService/` 与 `/api/`、`/m
 
 饭店地图使用带小封面和店名的紧凑标记，缺少封面时显示本站的美食SVG。视野内相互遮挡的饭店按屏幕距离合并为带数量的标记；点击可展开该组饭店并选择，放大或移动地图后会重新分组。编辑资料的定位标记与饭店分组分别处理，仍支持点选和拖拽。
 
-选餐页“考虑距离”使用 [AMap.Geolocation](https://lbs.amap.com/api/javascript-api-v2/guide/services/geolocation) 取得 GCJ-02 坐标（`convert: true`），禁用 IP 定位回退；定位失败或精度超过 1 千米不启用新的位置。坐标只保留在当前页面内存，关闭距离或 15 分钟到期后清除。推荐使用近处略高、远处略低的温和权重，缺少饭店标点时不调整。定位与地图服务受同源代理和已有 CSP 约束，代理额外允许坐标转换的固定端点 `v3/assistant/coordinate/convert`。
+选餐页的“考虑距离”可以直接选用玉泉校区中心，无需定位权限。选择“使用当前位置”时使用 [AMap.Geolocation](https://lbs.amap.com/api/javascript-api-v2/guide/services/geolocation) 取得 GCJ-02 坐标（`convert: true`），禁用 IP 定位回退；定位失败或精度超过 1 千米不启用新的位置。坐标只保留在当前页面内存，关闭距离或 15 分钟到期后清除。推荐使用近处略高、远处略低的温和权重，缺少饭店标点时不调整。定位与地图服务受同源代理和已有 CSP 约束，代理额外允许坐标转换的固定端点 `v3/assistant/coordinate/convert`。
 
 SQLite 迁移 `0007` 为饭店增加地址、坐标 JSON 与封面引用，并扩展上传凭据的饭店绑定。启动自动迁移，旧资料默认为空。更新前备份整个 `DATA_DIR`（数据库和照片），回退程序前需恢复对应旧备份；旧版程序虽仍可使用原接口，但不能管理新封面引用。
