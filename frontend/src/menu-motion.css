@@ -1,0 +1,276 @@
+/* Only the scrollable sheet is photographed by the browser. */
+::view-transition {
+  pointer-events: none;
+}
+::view-transition-group(menu-paper) {
+  animation: none;
+  overflow: clip;
+}
+::view-transition-image-pair(menu-paper) {
+  isolation: isolate;
+}
+::view-transition-old(menu-paper),
+::view-transition-new(menu-paper) {
+  mix-blend-mode: normal;
+  opacity: 1;
+  object-fit: fill;
+  backface-visibility: hidden;
+  transform-origin: top;
+  animation: none;
+  z-index: 1;
+  background: var(--background);
+  --angle: 1, 0, 0;
+  --shade: 0 12px 32px #37150955;
+}
+:root[data-page-direction='forward']::view-transition-old(menu-paper),
+:root[data-page-direction='backward']::view-transition-new(menu-paper) {
+  z-index: 2;
+  animation: turn-sheet 680ms cubic-bezier(0.38, 0.055, 0.22, 0.99) both;
+}
+:root[data-page-direction='backward']::view-transition-new(menu-paper) {
+  animation-direction: reverse;
+}
+@keyframes turn-sheet {
+  0% {
+    transform: perspective(9500px) rotate3d(var(--angle), 0deg);
+    box-shadow: 0 0 0 #0000;
+  }
+  48% {
+    box-shadow: var(--shade);
+    filter: brightness(0.94);
+  }
+  100% {
+    transform: perspective(9500px) rotate3d(var(--angle), -90deg);
+    filter: brightness(0.83);
+    box-shadow: var(--shade);
+  }
+}
+@media (max-width: 940px) {
+  ::view-transition-old(menu-paper),
+  ::view-transition-new(menu-paper) {
+    transform-origin: left;
+    --angle: 0, 1, 0;
+    --shade: 12px 0 32px #30150055;
+  }
+}
+/* Small movements for paper, ink and controls. */
+@media (prefers-reduced-motion: no-preference) {
+  .see-shelf:hover svg {
+    translate: 0 3px;
+  }
+  .manual-button:hover svg {
+    translate: 3px 0;
+  }
+  .menu-doodle .doodle-star {
+    transform-origin: center;
+    transform-box: fill-box;
+  }
+  .menu-doodle[data-draw='done']:hover .doodle-star {
+    animation: pop 0.65s ease-in-out;
+  }
+  .brand svg,
+  .top-actions button,
+  .hero-actions svg,
+  .page-foot svg,
+  .shelf-heading svg,
+  .edit-place svg,
+  .mobile-links svg,
+  .save-place,
+  .place-name strong,
+  .ledger-row {
+    transition:
+      transform 0.28s,
+      scale 0.24s,
+      rotate 0.36s,
+      translate 0.22s,
+      background-color 0.22s,
+      color 0.24s,
+      box-shadow 0.25s;
+  }
+  .draw-button:not(:disabled):hover svg {
+    rotate: 22deg;
+  }
+  .page-foot .pref-button:hover svg,
+  .edit-place:hover svg {
+    rotate: -16deg;
+  }
+  button:active:not(:disabled) {
+    scale: 0.965;
+  }
+  .shelf-heading button:hover svg {
+    rotate: 180deg;
+  }
+  .mobile-links a[aria-current] svg {
+    animation: pop 0.42s both;
+  }
+  .mobile-links a[aria-current]::after {
+    animation: underline 0.37s ease-out;
+  }
+  .place-card {
+    transition:
+      translate 0.26s,
+      rotate 0.25s,
+      box-shadow 0.32s;
+  }
+  .inspiration .place-card {
+    animation: lay-down 0.47s cubic-bezier(0.22, 0.75, 0.3, 1) backwards;
+  }
+  .inspiration .place-card:nth-child(2) {
+    animation-delay: 0.07s;
+  }
+  .inspiration .place-card:nth-child(3) {
+    animation-delay: 0.14s;
+  }
+  .inspiration .place-card:nth-child(4) {
+    animation-delay: 0.21s;
+  }
+  .save-place[aria-pressed='true'] svg,
+  .feed-entry-content button[aria-pressed='true'] svg {
+    animation: pop 0.4s ease-out;
+  }
+  .result-photo,
+  .result-copy p,
+  .place-detail {
+    animation: lay-down 0.43s both;
+  }
+  .result-copy h1 {
+    animation: settle 0.38s cubic-bezier(0.16, 0.95, 0.41, 1.31);
+  }
+  .app-dialog h2 {
+    animation: arrive 0.29s ease-out both;
+  }
+  .feed-entry,
+  .ledger-row,
+  .map-cluster-panel {
+    animation: arrive 0.28s ease-out backwards;
+  }
+  .ledger-row:hover {
+    background-color: color-mix(in srgb, var(--ochre) 8%, transparent);
+  }
+}
+@media (hover: hover) and (prefers-reduced-motion: no-preference) {
+  .place-card:hover {
+    translate: 0 -5px;
+    rotate: 0deg;
+    box-shadow: 0 7px 16px #30100024;
+    z-index: 1;
+  }
+}
+@keyframes pop {
+  0% {
+    scale: 0.7;
+    rotate: -10deg;
+  }
+  50% {
+    scale: 1.32;
+    rotate: 8deg;
+  }
+  100% {
+    scale: 1;
+  }
+}
+@keyframes lay-down {
+  from {
+    opacity: 0.15;
+    transform: translateY(16px) rotate(3deg) scale(0.97);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+@keyframes arrive {
+  from {
+    opacity: 0.25;
+    translate: 0 6px;
+  }
+}
+@keyframes settle {
+  from {
+    scale: 0.95;
+    transform-origin: left;
+  }
+}
+
+.doodle-shadow {
+  opacity: 0.2;
+}
+.doodle-bowl-fill {
+  fill: color-mix(in srgb, var(--primary) 6%, transparent);
+}
+.doodle-steam {
+  animation: pencil-steam 4s ease-in-out infinite;
+  transform-origin: center bottom;
+}
+.steam-b {
+  animation-delay: 1s;
+}
+.steam-c {
+  animation-delay: 2s;
+}
+@keyframes pencil-steam {
+  0%,
+  100% {
+    opacity: 0.4;
+    transform: translateY(1px);
+  }
+  50% {
+    opacity: 0.9;
+    transform: translateY(-4px);
+  }
+}
+/* Each normalized SVG stroke is written once, followed by the gentle steam. */
+.pen-drawing[data-draw='pending'] :is(path, ellipse) {
+  visibility: hidden;
+}
+.pen-drawing[data-draw='drawing'] :is(path, ellipse) {
+  stroke-dasharray: 1;
+  animation: pen-write 750ms ease-out both;
+}
+.pen-drawing[data-draw='drawing'] :is(path, ellipse):nth-child(2) {
+  animation-delay: 90ms;
+}
+.pen-drawing[data-draw='drawing'] :is(path, ellipse):nth-child(3) {
+  animation-delay: 200ms;
+}
+.pen-drawing[data-draw='drawing'] :is(path, ellipse):nth-child(4) {
+  animation-delay: 320ms;
+}
+.pen-drawing[data-draw='drawing'] :is(path, ellipse):nth-child(5) {
+  animation-delay: 470ms;
+}
+.pen-drawing[data-draw='drawing'] :is(path, ellipse):nth-child(6) {
+  animation-delay: 620ms;
+}
+.pen-drawing[data-draw='drawing'] :is(path, ellipse):nth-child(7) {
+  animation-delay: 900ms;
+}
+.pen-drawing[data-draw='drawing'] :is(path, ellipse):nth-child(8) {
+  animation-delay: 1050ms;
+}
+.pen-drawing[data-draw='drawing'] :is(path, ellipse):nth-child(9) {
+  animation-delay: 1200ms;
+}
+.pen-drawing[data-draw='drawing'] :is(path, ellipse):nth-child(n + 10) {
+  animation-delay: 1300ms;
+}
+@keyframes pen-write {
+  from {
+    stroke-dashoffset: 1;
+    fill-opacity: 0;
+  }
+  70% {
+    fill-opacity: 0;
+  }
+  to {
+    stroke-dashoffset: 0;
+    fill-opacity: 1;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pen-drawing :is(path, ellipse) {
+    visibility: visible !important;
+    animation: none !important;
+    stroke-dashoffset: 0;
+  }
+}

@@ -11,7 +11,6 @@ const base = process.env.BASE_URL || 'http://127.0.0.1:11454';
 const text = '**正文** <script>alert(1)</script> ![照片](https://example.com/image.png)';
 async function fixture() {
   const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
-  await context.addInitScript(() => localStorage.setItem('what-to-eat:onboarding:v1', 'seen'));
   await context.route('**/api/**', async (route) => {
     const path = new URL(route.request().url()).pathname;
     let body = {};

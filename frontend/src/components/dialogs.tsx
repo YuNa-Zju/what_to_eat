@@ -1,4 +1,4 @@
-import { useContext, useId, useState, type ReactNode, type FormEvent } from 'react';
+import { useId, useState, type ReactNode, type FormEvent } from 'react';
 import { Button } from '@/components/ui/button';
 import {
   Dialog,
@@ -10,7 +10,6 @@ import {
 import type { Meal, Mode, Restaurant, Rating } from '@/lib/types';
 import { MealFields } from './meal-fields';
 import { costInput, parseCost } from '@/lib/money';
-import { TutorialContext } from './onboarding';
 
 export function FormModal({
   title,
@@ -30,7 +29,6 @@ export function FormModal({
   className?: string;
 }) {
   const descriptionId = useId();
-  const tutorial = useContext(TutorialContext);
   return (
     <Dialog
       open
@@ -51,9 +49,6 @@ export function FormModal({
         >
           <DialogTitle>{title}</DialogTitle>
           {description && <DialogDescription id={descriptionId}>{description}</DialogDescription>}
-          {tutorial && (
-            <p className="text-xs leading-6 text-primary">教程进行中 · 关闭此窗口后继续</p>
-          )}
         </DialogHeader>
         {footer ? (
           <div className="dialog-scroll min-h-0 overflow-y-auto overscroll-contain px-5 py-5 sm:px-7">

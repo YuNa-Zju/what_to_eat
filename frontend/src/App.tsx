@@ -6,10 +6,10 @@ import {
   useMemo,
   useState,
   useSyncExternalStore,
-  type CSSProperties,
 } from 'react';
 import {
   BookOpen,
+  Plus,
   CheckCircle2,
   CloudOff,
   CalendarDays,
@@ -32,12 +32,9 @@ import { useServerResources } from '@/hooks/use-server-resources';
 import { refreshFeed } from '@/hooks/use-feed-query';
 import { voteIdentity } from '@/lib/vote-identity';
 import { BowlMark } from '@/components/food-art';
-import {
-  needsOnboarding,
-  Onboarding,
-  rememberOnboarding,
-  TutorialContext,
-} from '@/components/onboarding';
+import { Onboarding } from '@/components/onboarding';
+import { useWishlist } from '@/hooks/use-wishlist';
+import { PlaceDialog } from '@/components/place-card';
 import { api, json } from '@/lib/api';
 import {
   addLocalMeal,
@@ -48,7 +45,7 @@ import {
 } from '@/lib/storage';
 import { useVisualViewport } from '@/lib/viewport';
 import { usePageNavigation } from '@/lib/page-navigation';
-import { linkLocalPost, localPostIds } from '@/lib/meal-posts';
+import { editLocalMeal, linkLocalPost, localPostIds } from '@/lib/meal-posts';
 import { dataStore, useServerData, type ServerData } from '@/lib/data-store';
 import { cn } from '@/lib/utils';
 import type {
@@ -64,13 +61,13 @@ import type {
 } from '@/lib/types';
 
 const tabs = [
-  { id: 'choose', label: '今天吃什么', icon: Utensils },
-  { id: 'feed', label: '大家吃了什么', icon: MessageCircle },
-  { id: 'history', label: '用餐历史', icon: CalendarDays },
-  { id: 'places', label: '饭店管理', icon: MapPin },
+  { id: 'choose', label: '选餐', icon: Utensils },
+  { id: 'places', label: '找饭店', icon: MapPin },
+  { id: 'feed', label: '饭友食记', icon: MessageCircle },
+  { id: 'history', label: '用餐记录', icon: CalendarDays },
 ] as const;
+const order = tabs.map((tab) => tab.id);
 type Tab = (typeof tabs)[number]['id'];
-const pageOrder = tabs.map((tab) => tab.id);
 function activeTab(): Tab {
   const value = location.hash.slice(1);
   return tabs.some((tab) => tab.id === value) ? (value as Tab) : 'choose';
@@ -80,8 +77,8 @@ function errorMessage(error: unknown) {
 }
 
 export default function App() {
-  const [guideOpen, setGuideOpen] = useState(needsOnboarding);
-  const tab = usePageNavigation(activeTab, pageOrder);
+  const [guideOpen, setGuideOpen] = useState(false);
+  const { page: tab, visited, fromTop } = usePageNavigation(activeTab, order);
   const [mode, setMode] = useState<Mode>('shared');
   const restaurants = useServerData('restaurants');
   const sharedMeals = useServerData('meals');
@@ -108,7 +105,18 @@ export default function App() {
     action: () => Promise<void>;
   } | null>(null);
   const [feedReset, setFeedReset] = useState(0);
-  const [feedScope, setFeedScope] = useState<FeedScope | null>(null);
+  const [feedTarget, setFeedTarget] = useState<{ mode: Mode; id: string } | null>(null);
+  const [placeId, setPlaceId] = useState<string | null>(null);
+  const place = placeId ? restaurants.find((r) => r.id === placeId) : null;
+  const feedScope = useMemo<FeedScope | null>(() => {
+    if (!feedTarget) return null;
+    const meal = (feedTarget.mode === 'local' ? local.meals : sharedMeals).find(
+      (m) => m.id === feedTarget.id,
+    );
+    return meal ? { mode: feedTarget.mode, meal } : null;
+  }, [feedTarget, local.meals, sharedMeals]);
+  const [directoryReset, setDirectoryReset] = useState(0);
+  const [feedRestaurant, setFeedRestaurant] = useState('');
   const notify = useCallback(
     (text: string, error = false, retry?: () => void) => setNotice({ text, error, retry }),
     [],
@@ -116,13 +124,8 @@ export default function App() {
   const report = useCallback((text: string) => notify(text, true), [notify]);
   useEffect(() => {
     if (localError) report(localError);
-    setFeedScope((scope) => {
-      if (scope?.mode !== 'local') return scope;
-      const meal = local.meals.find((row) => row.id === scope.meal.id);
-      if (!meal) return null;
-      return JSON.stringify(meal) === JSON.stringify(scope.meal) ? scope : { ...scope, meal };
-    });
-  }, [local, localError, report]);
+  }, [localError, report]);
+  const wishlist = useWishlist(notify);
   useEffect(() => {
     if (!notice || notice.error) return;
     const timer = setTimeout(() => setNotice(null), 5000);
@@ -149,20 +152,16 @@ export default function App() {
       ),
     };
   }
-  async function saveMeal(meal: Meal, targetMode: Mode = mode, editing = false) {
+  async function saveMeal(meal: Meal, targetMode: Mode = mode, initial?: Meal) {
     if (targetMode === 'local') {
-      if (editing)
-        await updateLocal((data) => ({
-          ...data,
-          meals: data.meals.map((row) => (row.id === meal.id ? meal : row)),
-        }));
+      if (initial) await updateLocal((data) => editLocalMeal(data, initial, meal));
       else await addLocalMeal(meal);
     } else {
       await dataStore.mutate(
         `meal:${meal.id}`,
         (state) => mealPatch(state, meal),
         async () => {
-          if (editing) {
+          if (initial) {
             await api(`/meals/${meal.id}`, json('PUT', meal));
             return meal;
           }
@@ -172,9 +171,6 @@ export default function App() {
       );
       void refresh();
     }
-    setFeedScope((current) =>
-      current?.mode === targetMode && current.meal.id === meal.id ? { ...current, meal } : current,
-    );
     if (targetMode === 'shared') void refreshFeed();
     setMode(targetMode);
     notify('这顿饭，记下了。');
@@ -284,180 +280,212 @@ export default function App() {
     if (localMeal) await updateLocal((data) => linkLocalPost(data, localMeal.id, post.id));
     await refreshFeed();
     if (record === 'local' || record === 'shared') setMode(record);
-    setFeedScope(null);
+    setFeedTarget(null);
+    setFeedRestaurant('');
     void refresh();
     setFeedReset((value) => value + 1);
+    fromTop('feed');
     location.hash = 'feed';
     notify('分享已发布，让大家也尝尝这份好心情。');
   }
   function viewMealPosts(meal: Meal) {
-    setFeedScope({ meal, mode });
+    setFeedTarget({ id: meal.id, mode });
+    setFeedRestaurant('');
+    fromTop('feed');
+    location.hash = 'feed';
+  }
+  function record(selected?: string) {
+    setPlaceId(null);
+    setCompose({ seed: { mode, selected, intent: 'record' } });
+  }
+  function showPosts(id: string) {
+    setPlaceId(null);
+    setFeedTarget(null);
+    setFeedRestaurant(id);
+    setFeedReset((n) => n + 1);
+    fromTop('feed');
     location.hash = 'feed';
   }
   const navigation = (mobile: boolean) => (
     <nav
       aria-label={mobile ? '手机主导航' : '主导航'}
-      className={mobile ? 'menu-mobile-nav grid grid-cols-4' : 'menu-desktop-nav'}
-      style={{ '--nav-index': tabs.findIndex((item) => item.id === tab) } as CSSProperties}
+      className={mobile ? 'mobile-links' : 'top-links'}
     >
-      <span className="menu-nav-indicator" aria-hidden="true" />
-      {tabs.map((item) => (
+      {!mobile && (
+        <div className="contents-title" aria-hidden="true">
+          今日菜单
+        </div>
+      )}
+      {tabs.map(({ id, label, icon: Icon }, index) => (
         <a
-          key={item.id}
-          href={`#${item.id}`}
-          aria-current={tab === item.id ? 'page' : undefined}
-          className={cn(
-            'menu-nav-link flex min-h-12 items-center gap-2 px-5 text-sm transition-colors',
-            mobile && 'flex-col gap-1 rounded-xl px-2 py-2 text-[11px]',
-            tab === item.id
-              ? 'is-current font-medium text-primary'
-              : 'text-muted-foreground hover:bg-muted',
-          )}
+          key={id}
+          href={'#' + id}
+          aria-current={tab === id ? 'page' : undefined}
+          onClick={() => {
+            if (tab === id) document.getElementById('menu-pages')?.scrollTo(0, 0);
+          }}
         >
-          <span className="nav-index" aria-hidden="true">
-            {String(tabs.indexOf(item) + 1).padStart(2, '0')}
-          </span>
-          <item.icon className={mobile ? 'size-5' : 'size-4'} />
-          {item.label}
+          {mobile ? <Icon /> : <span aria-hidden="true">0{index + 1}</span>}
+          {label}
         </a>
       ))}
     </nav>
   );
   return (
-    <TutorialContext.Provider value={guideOpen}>
+    <>
       <a
         href="#main"
+        onClick={(e) => {
+          e.preventDefault();
+          document.getElementById('main')?.focus();
+        }}
         className="sr-only fixed left-4 top-4 z-[100] rounded bg-surface p-3 focus:not-sr-only"
       >
         跳到主要内容
       </a>
-      <header className="menu-masthead">
+      <header className="masthead">
         <div className="masthead-inner">
-          <a href="#choose" className="flex items-center gap-3" aria-label="今天吃什么首页">
-            <span className="flex size-10 items-center justify-center rounded-2xl bg-primary text-primary-foreground">
-              <BowlMark className="size-6" draw />
-            </span>
-            <span>
-              <span className="block text-base font-semibold tracking-tight">今天吃什么</span>
-              <span className="mt-0.5 hidden text-[10px] tracking-[0.15em] text-muted-foreground sm:block">
-                选餐 · 分享 · 记下每一顿
-              </span>
-            </span>
+          <a href="#choose" className="brand" aria-label="今天吃什么首页">
+            <BowlMark />
+            今天吃什么
           </a>
-
-          <div className="flex shrink-0 items-center gap-1 sm:gap-3">
-            <span className="hidden text-xs text-muted-foreground 2xl:block">
-              {new Intl.DateTimeFormat('zh-CN', {
-                month: 'long',
-                day: 'numeric',
-                weekday: 'short',
-              }).format(new Date())}
-            </span>
+          <div className="top-actions">
             <PersonalSyncButton />
             <Button
               variant="ghost"
-              data-tour="help"
+              size="icon"
+              title="使用教程"
               aria-label="使用教程"
-              className="min-h-11 gap-2 px-3 text-muted-foreground"
               onClick={() => setGuideOpen(true)}
             >
-              <BookOpen className="size-4" />
-              <span className="hidden sm:inline">使用教程</span>
+              <BookOpen />
+              <span>使用教程</span>
+            </Button>
+            <Button
+              className="new-meal"
+              disabled={!ready || !restaurants.length}
+              onClick={() => record()}
+            >
+              <Plus />
+              记一顿
             </Button>
           </div>
         </div>
       </header>
-      <aside className="menu-spine">
-        <span className="spine-label">今日菜单</span>
+      <div className="open-book">
         {navigation(false)}
-      </aside>
-      <div id="menu-pages" className="menu-pages">
-        <main id="main" className="menu-content" data-page={tab} tabIndex={-1}>
-          {connectionError && (
-            <div
-              role="alert"
-              className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-warning-border bg-warning p-4 text-sm text-warning-foreground"
-            >
-              <CloudOff className="size-4 shrink-0" />
-              <span className="flex-1">云端暂时没有连上：{connectionError}</span>
-              <Button variant="ghost" className="touch-button" onClick={() => void refresh()}>
-                <RefreshCw className="mr-2 size-4" />
-                重试
-              </Button>
+        <div id="menu-pages" className="menu-pages">
+          <main id="main" className="menu-content" data-page={tab} tabIndex={-1}>
+            {connectionError && (
+              <div
+                role="alert"
+                className="mb-6 flex flex-wrap items-center gap-3 rounded-xl border border-warning-border bg-warning p-4 text-sm text-warning-foreground"
+              >
+                <CloudOff className="size-4 shrink-0" />
+                <span className="flex-1">云端暂时没有连上：{connectionError}</span>
+                <Button variant="ghost" className="touch-button" onClick={() => void refresh()}>
+                  <RefreshCw className="mr-2 size-4" />
+                  重试
+                </Button>
+              </div>
+            )}
+            <div hidden={tab !== 'choose'} className="menu-page">
+              {visited.has('choose') && (
+                <TodayPage
+                  restaurants={restaurants}
+                  meals={mode === 'shared' ? sharedMeals : local.meals}
+                  mode={mode}
+                  size={mode === 'shared' ? settings.window_size : local.window_size}
+                  ready={ready}
+                  visible={tab === 'choose'}
+                  additional={additional}
+                  onMode={setMode}
+                  onRecord={record}
+                  onAll={() => {
+                    fromTop('places');
+                    setDirectoryReset((n) => n + 1);
+                  }}
+                  wishlist={wishlist}
+                  onOpen={setPlaceId}
+                  onWindow={saveWindow}
+                />
+              )}
             </div>
-          )}
-          <div hidden={tab !== 'choose'} className="menu-page">
-            <TodayPage
-              restaurants={restaurants}
-              meals={mode === 'shared' ? sharedMeals : local.meals}
-              mode={mode}
-              size={mode === 'shared' ? settings.window_size : local.window_size}
-              ready={ready}
-              visible={tab === 'choose'}
-              additional={additional}
-              onMode={setMode}
-              onRecord={(selected) => setCompose({ seed: { mode, selected, intent: 'record' } })}
-              onWindow={saveWindow}
-            />
-          </div>
-          <div hidden={tab !== 'history'} className="menu-page">
-            <HistoryPage
-              restaurants={restaurants}
-              meals={mode === 'shared' ? sharedMeals : local.meals}
-              mode={mode}
-              onMode={setMode}
-              onRecord={() => setCompose({ seed: { mode, intent: 'record' } })}
-              onEdit={(initial) => setMealDialog({ initial })}
-              onDelete={deleteMeal}
-              onShare={(meal) => setCompose({ seed: { mode, meal } })}
-              onViewPosts={viewMealPosts}
-            />
-          </div>
-          <div hidden={tab !== 'places'} className="menu-page">
-            <RestaurantsPage
-              restaurants={restaurants}
-              ready={ready}
-              visible={tab === 'places'}
-              onSave={saveRestaurant}
-            />
-          </div>
-          <div hidden={tab !== 'feed'} className="menu-page">
-            {ready && (
-              <FeedPage
-                key={feedReset}
-                scope={feedScope}
-                onClearScope={() => setFeedScope(null)}
-                onBack={() => {
-                  setFeedScope(null);
-                  location.hash = 'history';
-                }}
-                restaurants={restaurants}
-                visible={tab === 'feed'}
-                onCompose={() => setCompose({ seed: guideOpen ? { mode } : feedScope || { mode } })}
-                onEdit={(edit) => {
-                  const localMeal = local.meals.find((meal) =>
-                    localPostIds(meal).includes(edit.id),
-                  );
-                  setCompose({
-                    seed: localMeal ? { mode: 'local', meal: localMeal } : { mode },
-                    edit,
-                  });
-                }}
-                onDelete={deletePost}
-                onError={report}
-              />
-            )}
-            {!ready && (
-              <p className="py-16 text-center text-muted-foreground">
-                {connectionError ? '连接恢复后就能看到大家的分享。' : '正在连接大家的餐桌…'}
-              </p>
-            )}
-          </div>
-        </main>
+            <div hidden={tab !== 'history'} className="menu-page">
+              {visited.has('history') && (
+                <HistoryPage
+                  restaurants={restaurants}
+                  meals={mode === 'shared' ? sharedMeals : local.meals}
+                  mode={mode}
+                  onMode={setMode}
+                  onRecord={() => setCompose({ seed: { mode, intent: 'record' } })}
+                  onEdit={(initial) => setMealDialog({ initial })}
+                  onDelete={deleteMeal}
+                  onShare={(meal) => setCompose({ seed: { mode, meal } })}
+                  onViewPosts={viewMealPosts}
+                />
+              )}
+            </div>
+            <div hidden={tab !== 'places'} className="menu-page">
+              {visited.has('places') && (
+                <RestaurantsPage
+                  key={directoryReset}
+                  restaurants={restaurants}
+                  ready={ready}
+                  visible={tab === 'places'}
+                  wishlist={wishlist}
+                  onOpen={setPlaceId}
+                  onSave={saveRestaurant}
+                />
+              )}
+            </div>
+            <div hidden={tab !== 'feed'} className="menu-page">
+              {visited.has('feed') && ready && (
+                <FeedPage
+                  key={feedScope ? feedScope.mode + feedScope.meal.id : feedReset}
+                  initialRestaurant={feedRestaurant}
+                  scope={feedScope}
+                  onClearScope={() => setFeedTarget(null)}
+                  onBack={() => {
+                    setFeedTarget(null);
+                    setFeedRestaurant('');
+                    location.hash = 'history';
+                  }}
+                  restaurants={restaurants}
+                  visible={tab === 'feed'}
+                  onCompose={(selected) => setCompose({ seed: feedScope || { mode, selected } })}
+                  onEdit={(edit) => {
+                    const localMeal = local.meals.find((meal) =>
+                      localPostIds(meal).includes(edit.id),
+                    );
+                    setCompose({
+                      seed: localMeal ? { mode: 'local', meal: localMeal } : { mode },
+                      edit,
+                    });
+                  }}
+                  onDelete={deletePost}
+                  onError={report}
+                />
+              )}
+              {!ready && (
+                <p className="py-16 text-center text-muted-foreground">
+                  {connectionError ? '连接恢复后就能看到大家的分享。' : '正在连接大家的餐桌…'}
+                </p>
+              )}
+            </div>
+          </main>
+        </div>
       </div>
-      <div className="mobile-navigation fixed inset-x-0 bottom-0 z-30 border-t bg-surface/95 px-3 pt-2 backdrop-blur lg:hidden safe-bottom">
-        {navigation(true)}
-      </div>
+      {navigation(true)}
+      {place && (
+        <PlaceDialog
+          restaurant={place}
+          wishlist={wishlist}
+          onRecord={record}
+          onPosts={showPosts}
+          onClose={() => setPlaceId(null)}
+        />
+      )}
       {notice && (
         <div
           role={notice.error ? 'alert' : 'status'}
@@ -485,7 +513,7 @@ export default function App() {
           mode={mode}
           initial={mealDialog.initial}
           onClose={() => setMealDialog(null)}
-          onSave={(meal) => saveMeal(meal, mode, true)}
+          onSave={(meal) => saveMeal(meal, mode, mealDialog.initial)}
         />
       )}
       {compose && (
@@ -526,14 +554,7 @@ export default function App() {
         </LazyBoundary>
       )}
       {confirm && <ConfirmDialog {...confirm} onClose={() => setConfirm(null)} />}
-      {guideOpen && (
-        <Onboarding
-          onClose={() => {
-            rememberOnboarding();
-            setGuideOpen(false);
-          }}
-        />
-      )}
-    </TutorialContext.Provider>
+      {guideOpen && <Onboarding onClose={() => setGuideOpen(false)} />}
+    </>
   );
 }

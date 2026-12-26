@@ -37,10 +37,13 @@ export function Choice({
   const input = useRef<HTMLInputElement>(null);
   const list = useRef<HTMLDivElement>(null);
   const listId = useId();
-  const visible = options
-    .map((option, index) => ({ ...option, score: matchScore(option.label, query), index }))
-    .filter((option) => Number.isFinite(option.score))
-    .sort((a, b) => a.score - b.score || a.index - b.index);
+  const visible =
+    !open || !query
+      ? options
+      : options
+          .map((option, index) => ({ ...option, score: matchScore(option.label, query), index }))
+          .filter((option) => Number.isFinite(option.score))
+          .sort((a, b) => a.score - b.score || a.index - b.index);
   const selected = options.find((option) => option.value === value);
   const choose = (next: string) => {
     onChange(next);

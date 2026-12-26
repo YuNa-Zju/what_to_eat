@@ -6,22 +6,21 @@ function MasonryItem({ children }: { children: ReactNode }) {
   useLayoutEffect(() => {
     const element = content.current;
     if (!element) return;
-    let frame = 0;
+    const desktop = window.matchMedia('(min-width:1024px)');
+    const observer = new ResizeObserver(([entry]) => {
+      item.current?.style.setProperty(
+        '--card-span',
+        String(Math.ceil(entry.contentRect.height) + 20),
+      );
+    });
     const update = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => {
-        // One-pixel rows allow each new card to fill the shorter column.
-        item.current?.style.setProperty(
-          '--card-span',
-          String(Math.ceil(element.getBoundingClientRect().height) + 20),
-        );
-      });
+      if (desktop.matches) observer.observe(element);
+      else observer.disconnect();
     };
     update();
-    const observer = new ResizeObserver(update);
-    observer.observe(element);
+    desktop.addEventListener('change', update);
     return () => {
-      cancelAnimationFrame(frame);
+      desktop.removeEventListener('change', update);
       observer.disconnect();
     };
   }, []);

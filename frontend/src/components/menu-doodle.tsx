@@ -42,6 +42,7 @@ export function MenuDoodle({ active = true }: { active?: boolean }) {
         <path pathLength="1" className="doodle-steam steam-c" d="M133 72c-10-9 7-15 0-23" />
         <path
           pathLength="1"
+          className="doodle-star"
           d="m28 61 4 10 10 3-10 3-4 10-3-11-10-3 10-2Zm147 84 3 5 6 1-5 3-1 6-3-5-6-1 5-3Z"
           strokeWidth="1.5"
         />

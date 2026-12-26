@@ -1,4 +1,4 @@
-import { useContext, useEffect, useId, useState, type FormEvent } from 'react';
+import { useEffect, useId, useState, type FormEvent } from 'react';
 import { ImagePlus, X, Send, CheckCircle2 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -14,7 +14,6 @@ import { randomUUID } from '@/lib/uuid';
 import type { ComposeSeed, Meal, Post, Restaurant, Rating, Mode } from '@/lib/types';
 import { Choice } from './ui/choice';
 import { readLastNickname, rememberNickname } from '@/lib/storage';
-import { TutorialContext } from './onboarding';
 
 const DRAFT = 'what-to-eat:draft:v1';
 interface Draft {
@@ -28,11 +27,30 @@ interface Draft {
   share: boolean;
   rating: Rating;
 }
-function readDraft(): Partial<Draft> {
+function removeDraft(key: string, id: string) {
   try {
-    const stored = JSON.parse(localStorage.getItem(DRAFT) || '{}') as Record<string, unknown>;
+    const raw = localStorage.getItem(key);
+    if (raw && JSON.parse(raw).id === id) localStorage.removeItem(key);
+  } catch {
+    /* Draft storage is optional. */
+  }
+}
+function readDraft(key: string, seed: ComposeSeed): Partial<Draft> & { legacy?: boolean } {
+  try {
+    const raw = localStorage.getItem(key);
+    const legacy = !raw && !seed.selected ? localStorage.getItem(DRAFT) : null;
+    const stored = JSON.parse(raw || legacy || '{}') as Record<string, unknown>;
     if (!stored || typeof stored !== 'object') return {};
-    return Object.fromEntries(
+    if (seed.selected && stored.restaurant !== seed.selected) return {};
+    if (legacy) {
+      const sharing = stored.share || stored.record === 'none';
+      if (
+        Boolean(sharing) !== (seed.intent !== 'record') ||
+        (stored.record !== 'none' && stored.record !== seed.mode)
+      )
+        return {};
+    }
+    const draft = Object.fromEntries(
       Object.entries(stored).filter(
         ([key, value]) =>
           (['id', 'restaurant', 'date', 'nickname', 'body', 'record', 'cost'].includes(key) &&
@@ -41,6 +59,9 @@ function readDraft(): Partial<Draft> {
           (key === 'rating' && (value === null || value === -1 || value === 0 || value === 1)),
       ),
     ) as Partial<Draft>;
+    if (legacy && !draft.body && !draft.cost && draft.rating == null && !draft.restaurant)
+      return {};
+    return legacy ? { ...draft, legacy: true } : draft;
   } catch {
     return {};
   }
@@ -63,14 +84,14 @@ export function Composer({
   onRecord: (meal: Meal, mode: Mode) => Promise<void>;
 }) {
   const formId = useId();
-  const tutorial = useContext(TutorialContext);
-  const [draft] = useState<Partial<Draft>>(() =>
-    edit || seed.meal || tutorial ? {} : readDraft(),
-  );
-  const [id] = useState(() => draft.id || randomUUID());
+  const draftPrefix = [DRAFT, seed.mode, seed.intent || 'share', ''].join(':');
+  const draftKey = draftPrefix + (seed.selected || '');
+  const [draft] = useState(() => (edit || seed.meal ? {} : readDraft(draftKey, seed)));
+  const [id, setId] = useState(() => draft.id || randomUUID());
   const [restaurant, setRestaurant] = useState(
     edit?.restaurant_id || seed.meal?.restaurant_id || seed.selected || draft.restaurant || '',
   );
+  const storageKey = seed.selected ? draftPrefix + restaurant : draftKey;
   const [date, setDate] = useState(edit?.eaten_on || seed.meal?.eaten_on || draft.date || today());
   const [nickname, setNickname] = useState(() =>
     edit ? (edit.nickname ?? '') : (draft.nickname ?? readLastNickname()),
@@ -101,14 +122,26 @@ export function Composer({
   );
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [conflict, setConflict] = useState(false);
   const [savedPost, setSavedPost] = useState<Post | null>(null);
   useEffect(() => {
-    if (edit || seed.meal || savedPost || tutorial) return;
+    if (edit || seed.meal || savedPost) return;
+    if (
+      restaurant === (seed.selected || '') &&
+      !body &&
+      !cost &&
+      rating == null &&
+      date === today()
+    ) {
+      removeDraft(storageKey, id);
+      return;
+    }
     try {
       localStorage.setItem(
-        DRAFT,
+        storageKey,
         JSON.stringify({ id, restaurant, date, nickname, body, record, cost, share, rating }),
       );
+      if (draft.legacy) localStorage.removeItem(DRAFT);
     } catch {
       /* Saving a draft is optional; publishing still works. */
     }
@@ -125,7 +158,9 @@ export function Composer({
     edit,
     seed.meal,
     savedPost,
-    tutorial,
+    storageKey,
+    draft,
+    seed.selected,
   ]);
   function addPhotos(files: FileList | null) {
     if (!files) return;
@@ -149,7 +184,8 @@ export function Composer({
   }
   async function submit(e: FormEvent) {
     e.preventDefault();
-    if (busy) return;
+    if (busy || conflict) return;
+    let published = !!savedPost;
     setBusy(true);
     setError('');
     try {
@@ -170,6 +206,7 @@ export function Composer({
           }),
         );
         await api(`/posts/${edit.id}`, { method: 'PUT', body: form });
+        uploads.markAttached(uploadIds);
         await onEdited();
       } else if (!sharing) {
         await onRecord(
@@ -201,6 +238,23 @@ export function Composer({
           }),
         );
         const post = savedPost || (await api<Post>('/posts', { method: 'POST', body: form }));
+        // A repeated request ID can return a previously accepted draft after a lost response.
+        if (
+          post.restaurant_id !== restaurant ||
+          post.eaten_on !== date ||
+          post.body !== body.trim() ||
+          post.nickname !== nickname.trim() ||
+          (!seed.meal && (post.cost_cents ?? null) !== costCents) ||
+          !!post.shared_meal_id !== (seed.meal ? seed.mode === 'shared' : record === 'shared')
+        ) {
+          setConflict(true);
+          setError(
+            '已找到不同的发布版本，本次修改未发布。可复制当前内容去编辑原文，或另存为新分享。',
+          );
+          return;
+        }
+        uploads.markAttached(uploadIds);
+        published = true;
         setSavedPost(post);
         await rememberNickname(post.nickname ?? '');
         // If local storage fails after publishing, retry only this local step.
@@ -211,17 +265,11 @@ export function Composer({
           seed.mode === 'local' ? seed.meal : undefined,
         );
       }
-      if (!edit && !seed.meal) {
-        try {
-          if (!tutorial) localStorage.removeItem(DRAFT);
-        } catch {
-          /* Optional draft cleanup. */
-        }
-      }
+      if (!edit && !seed.meal) removeDraft(storageKey, id);
       onClose();
     } catch (e) {
       setError(
-        `${savedPost ? '帖子已经发布，' : ''}${e instanceof Error ? e.message : '保存失败，请重试'}`,
+        `${published ? '分享已发布，' : ''}${e instanceof Error ? e.message : '保存失败，请重试'}`,
       );
     } finally {
       setBusy(false);
@@ -230,14 +278,46 @@ export function Composer({
   const locked = busy || !!savedPost;
   return (
     <FormModal
-      wide
-      title={edit ? '编辑这条分享' : seed.meal ? '分享这顿饭' : '记下这顿饭'}
+      wide={sharing}
+      className="composer-dialog"
+      title={edit ? '编辑这条分享' : seed.meal ? '分享这顿饭' : sharing ? '写分享' : '记下这顿饭'}
       onClose={() => {
         if (!busy) onClose();
       }}
       footer={
-        <div className="flex justify-end">
-          <div className="flex w-full gap-2 sm:w-auto">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          {error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          ) : (
+            <span className="compose-summary">
+              {sharing
+                ? edit || seed.meal || record === 'none'
+                  ? '公开分享'
+                  : record === 'shared'
+                    ? '加入聚餐记录，公开分享'
+                    : '加入个人记录，公开分享'
+                : record === 'shared'
+                  ? '写入大家的聚餐记录'
+                  : '写入个人记录'}
+            </span>
+          )}
+          <div className="ml-auto flex flex-wrap w-full gap-2 sm:w-auto">
+            {conflict && (
+              <Button
+                type="button"
+                variant="outline"
+                className="min-h-11"
+                onClick={() => {
+                  setConflict(false);
+                  setId(randomUUID());
+                  setError('');
+                }}
+              >
+                改为新分享
+              </Button>
+            )}
             <Button
               type="button"
               variant="ghost"
@@ -253,6 +333,7 @@ export function Composer({
               className="min-h-11 flex-[2] gap-2 px-6 sm:flex-none"
               disabled={
                 busy ||
+                conflict ||
                 !restaurant ||
                 (sharing && !body.trim() && photos.length === 0 && retainedPhotos.length === 0)
               }
@@ -276,79 +357,26 @@ export function Composer({
         </div>
       }
     >
-      <form id={formId} onSubmit={submit} className="min-w-0 space-y-5">
+      <form id={formId} onSubmit={submit} className="min-w-0 space-y-4">
         <MealFields
           restaurants={restaurants}
           restaurant={restaurant}
           date={date}
           cost={cost}
-          onRestaurant={setRestaurant}
+          onRestaurant={(value) => {
+            if (seed.selected && value !== restaurant) setId(randomUUID());
+            setRestaurant(value);
+          }}
           onDate={setDate}
           onCost={setCost}
           disabled={locked}
           linked={linked}
           rating={rating}
           onRating={!edit && !seed.meal && record !== 'none' ? setRating : undefined}
-        />
-        {!edit && !seed.meal && (
-          <div className="space-y-4 rounded-xl border bg-muted/40 p-4">
-            <div className="space-y-2">
-              <Label htmlFor="record-mode">记录到哪里</Label>
-              <Choice
-                id="record-mode"
-                label="记录到哪里"
-                value={record}
-                onChange={setRecord}
-                disabled={locked}
-                options={[
-                  { value: 'shared', label: '大家的聚餐历史' },
-                  { value: 'local', label: '我的本地用餐历史' },
-                  { value: 'none', label: '仅分享，不记入历史' },
-                ]}
-              />
-            </div>
-            {record !== 'none' && (
-              <button
-                type="button"
-                role="switch"
-                aria-checked={sharing}
-                disabled={locked}
-                onClick={() => setShare(!share)}
-                className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg text-left disabled:opacity-50"
-              >
-                <span>
-                  <span className="block text-sm font-medium">同时分享到大家的动态</span>
-                </span>
-                <span
-                  className={`flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${sharing ? 'bg-primary' : 'bg-input'}`}
-                >
-                  <span
-                    className={`size-5 rounded-full bg-surface shadow-sm transition-transform ${sharing ? 'translate-x-5' : ''}`}
-                  />
-                </span>
-              </button>
-            )}
-          </div>
-        )}
-        {sharing && (
-          <>
-            <div className="space-y-2">
-              <Label htmlFor="post-nickname">
-                昵称 <span className="font-normal text-muted-foreground">· 可选</span>
-              </Label>
-              <Input
-                id="post-nickname"
-                maxLength={40}
-                value={nickname}
-                onChange={(e) => setNickname(e.target.value)}
-                placeholder="匿名"
-                className="min-h-11 sm:max-w-xs"
-                disabled={locked}
-                autoComplete="nickname"
-              />
-            </div>
-            <MarkdownEditor value={body} onChange={setBody} disabled={locked} />
-            {
+        >
+          {sharing && (
+            <>
+              <MarkdownEditor value={body} onChange={setBody} disabled={locked} />
               <section className="space-y-2.5" aria-label="照片附件">
                 <div className="flex items-center justify-between gap-3">
                   <p className="text-sm font-medium">
@@ -438,7 +466,7 @@ export function Composer({
                   ))}
                   {retainedPhotos.length + photos.length < 6 && (
                     <label
-                      className={`flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-primary/25 bg-card text-sm transition-colors hover:border-primary/50 hover:bg-accent/40 has-[:focus-visible]:ring-2 ${retainedPhotos.length + photos.length ? 'aspect-square flex-col justify-center gap-2 p-2 text-muted-foreground' : 'min-h-20 px-4 py-3'} ${locked ? 'pointer-events-none opacity-50' : ''}`}
+                      className={`flex cursor-pointer items-center gap-3 rounded-xl border border-dashed border-primary/25 bg-card text-sm transition-colors hover:border-primary/50 hover:bg-accent/40 has-[:focus-visible]:ring-2 ${retainedPhotos.length + photos.length ? 'aspect-square flex-col justify-center gap-2 p-2 text-muted-foreground' : 'min-h-14 px-3 py-2'} ${locked ? 'pointer-events-none opacity-50' : ''}`}
                     >
                       <span
                         className={
@@ -472,22 +500,75 @@ export function Composer({
                 <p className="text-xs text-muted-foreground" role="status">
                   {photos.find((photo) => photo.status === 'error')?.error ||
                     (pendingPhotos
-                      ? '照片处理中，可以继续填写；保存时会等待上传完成。'
+                      ? '照片处理中，可以继续填写。上传完成后即可保存。'
                       : photos.length
                         ? '照片已上传，保存后发布。'
                         : '添加照片后会自动压缩并上传。')}
                 </p>
               </section>
-            }
-          </>
+            </>
+          )}
+        </MealFields>
+        {!edit && !seed.meal && (
+          <div className="space-y-2 rounded-xl border bg-muted/40 p-3">
+            <div className="space-y-2">
+              <Label htmlFor="record-mode">记录到哪里</Label>
+              <Choice
+                id="record-mode"
+                label="记录到哪里"
+                value={record}
+                onChange={setRecord}
+                disabled={locked}
+                options={[
+                  { value: 'shared', label: '大家的聚餐历史' },
+                  { value: 'local', label: '我的本地用餐历史' },
+                  { value: 'none', label: '仅分享，不记入历史' },
+                ]}
+              />
+            </div>
+            {record !== 'none' && (
+              <button
+                type="button"
+                role="switch"
+                aria-checked={sharing}
+                disabled={locked}
+                onClick={() => setShare(!share)}
+                className="flex min-h-11 w-full items-center justify-between gap-3 rounded-lg text-left disabled:opacity-50"
+              >
+                <span>
+                  <span className="block text-sm font-medium">同时公开到饭友食记</span>
+                </span>
+                <span
+                  className={`flex h-6 w-11 shrink-0 items-center rounded-full p-0.5 transition-colors ${sharing ? 'bg-primary' : 'bg-input'}`}
+                >
+                  <span
+                    className={`size-5 rounded-full bg-surface shadow-sm transition-transform ${sharing ? 'translate-x-5' : ''}`}
+                  />
+                </span>
+              </button>
+            )}
+          </div>
         )}
-        {error && (
-          <p role="alert" className="rounded-lg bg-destructive/5 p-3 text-sm text-destructive">
-            {error}
-          </p>
+        {sharing && (
+          <div className="space-y-2">
+            <Label htmlFor="post-nickname">
+              昵称 <span className="font-normal text-muted-foreground">· 可选</span>
+            </Label>
+            <Input
+              id="post-nickname"
+              maxLength={40}
+              value={nickname}
+              onChange={(e) => setNickname(e.target.value)}
+              placeholder="匿名"
+              className="min-h-11 sm:max-w-xs"
+              disabled={locked}
+              autoComplete="nickname"
+            />
+          </div>
         )}
+
         {savedPost && (
-          <p className="text-sm text-primary">帖子已在云端保存；重试只会补全本地保存和刷新。</p>
+          <p className="text-sm text-primary">分享已在云端保存，重试会补全本地保存和刷新。</p>
         )}
       </form>
     </FormModal>

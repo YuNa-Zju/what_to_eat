@@ -1,46 +1,22 @@
+import { Users, UserRound } from 'lucide-react';
 import type { ReactNode } from 'react';
 import type { Mode } from '@/lib/types';
-export function ModeSwitch({
-  mode,
-  onChange,
-  tour = false,
-}: {
-  mode: Mode;
-  onChange: (mode: Mode) => void;
-  tour?: boolean;
-}) {
+export function ModeSwitch({ mode, onChange }: { mode: Mode; onChange: (mode: Mode) => void }) {
   return (
-    <div
-      className="mode-switch"
-      role="group"
-      aria-label="用餐模式"
-      data-tour={tour ? 'dining-mode' : undefined}
-    >
+    <div className="mode-switch" role="group" aria-label="用餐模式">
       {(['shared', 'local'] as const).map((value) => (
         <button key={value} aria-pressed={mode === value} onClick={() => onChange(value)}>
+          {value === 'shared' ? <Users /> : <UserRound />}
           {value === 'shared' ? '我们聚餐' : '我自己吃'}
         </button>
       ))}
     </div>
   );
 }
-export function PageHeading({
-  number,
-  title,
-  accessory,
-}: {
-  number: string;
-  title: string;
-  accessory?: ReactNode;
-}) {
+export function PageHeading({ title, accessory }: { title: string; accessory?: ReactNode }) {
   return (
     <div className="menu-heading">
-      <div className="flex items-baseline gap-3 sm:gap-5">
-        <span className="chapter-number" aria-hidden="true">
-          {number}
-        </span>
-        <h1>{title}</h1>
-      </div>
+      <h1>{title}</h1>
       {accessory}
     </div>
   );

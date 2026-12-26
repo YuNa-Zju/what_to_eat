@@ -9,7 +9,6 @@ try {
   const requests = [],
     errors = [];
   page.on('pageerror', (e) => errors.push(e.message));
-  await page.addInitScript(() => localStorage.setItem('what-to-eat:onboarding:v1', 'seen'));
   const posts = Array.from({ length: 80 }, (_, i) => ({
     id: 'p' + i,
     restaurant_id: 'r1',

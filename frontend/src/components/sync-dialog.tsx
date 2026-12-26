@@ -158,7 +158,7 @@ function SyncSheet({ sync }: { sync: PersonalSync }) {
             </Button>
           </form>
           <p className="text-xs leading-6 text-muted-foreground">
-            连接时合并用餐和赞踩记录，已有餐簿的赞踩、窗口和昵称优先。同一同步码每条分享只计一票。草稿、定位和教程状态留在本机。
+            连接时合并用餐和赞踩记录，已有餐簿的赞踩、窗口和昵称优先。同一同步码每条分享只计一票。草稿、定位和想吃清单留在本机。
           </p>
         </>
       )}

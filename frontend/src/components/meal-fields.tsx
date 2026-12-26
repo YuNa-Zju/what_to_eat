@@ -1,4 +1,4 @@
-import { useId } from 'react';
+import { useId, type ReactNode } from 'react';
 import { RestaurantSelect } from './restaurant-select';
 import { DatePicker } from './ui/date-picker';
 import { Input } from './ui/input';
@@ -18,7 +18,9 @@ export function MealFields({
   linked = false,
   rating = null,
   onRating,
+  children,
 }: {
+  children?: ReactNode;
   restaurants: Restaurant[];
   restaurant: string;
   date: string;
@@ -35,7 +37,7 @@ export function MealFields({
   return (
     <div className="min-w-0 space-y-5">
       {linked && <p className="text-xs text-muted-foreground">已关联用餐</p>}
-      <div className="grid min-w-0 grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="meal-basics">
         <div className="min-w-0 space-y-2">
           <Label htmlFor={`${id}-restaurant`}>吃了哪家</Label>
           <RestaurantSelect
@@ -57,11 +59,12 @@ export function MealFields({
           />
         </div>
       </div>
+      {children}
       <div className="space-y-2">
         <Label htmlFor={`${id}-cost`}>
           本次总花费 <span className="font-normal text-muted-foreground">· 可选</span>
         </Label>
-        <div className="relative sm:max-w-xs">
+        <div className="relative">
           <span className="pointer-events-none absolute left-3 top-3 text-muted-foreground">¥</span>
           <Input
             id={`${id}-cost`}

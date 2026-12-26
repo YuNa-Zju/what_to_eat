@@ -1,20 +1,28 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowRight,
   Check,
+  Heart,
+  Dice5,
+  RotateCw,
+  MapPin,
+  ChevronDown,
+  ChevronRight,
   ListFilter,
   LocateFixed,
   LoaderCircle,
-  Plus,
   Search,
   Settings2,
 } from 'lucide-react';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { FormModal } from './dialogs';
-import { DiceGlyph } from './food-art';
+import { PlaceCard } from './place-card';
 import { MenuDoodle } from './menu-doodle';
-import { ModeSwitch, PageHeading } from './menu-layout';
+import { ModeSwitch } from './menu-layout';
+import restaurantPlaceholder from '@/assets/restaurant-placeholder.svg?no-inline';
+import { inspiration, searchPlaces, yuquan, shortAddress } from '@/lib/discovery';
+import type { Wishlist } from '@/hooks/use-wishlist';
 import type { MealWindow } from '@/lib/meals';
 import { pickWeighted, restaurantPreferences } from '@/lib/preferences';
 import { formatDistance, validLocation } from '@/lib/distance';
@@ -34,6 +42,9 @@ export function TodayPage({
   onMode,
   onRecord,
   onWindow,
+  wishlist,
+  onOpen,
+  onAll,
 }: {
   restaurants: Restaurant[];
   meals: Meal[];
@@ -44,6 +55,9 @@ export function TodayPage({
   visible?: boolean;
   onMode: (mode: Mode) => void;
   onRecord: (id?: string) => void;
+  onAll: () => void;
+  wishlist: Wishlist;
+  onOpen: (id: string) => void;
   onWindow: (size: number) => Promise<void>;
 }) {
   const [origin, setOrigin] = useState<RestaurantLocation | null>(null);
@@ -52,9 +66,19 @@ export function TodayPage({
   const [locationError, setLocationError] = useState('');
   const locationRequest = useRef(0);
   const locationAbort = useRef<AbortController | null>(null);
+  const [savedOnly, setSavedOnly] = useState(false);
+  const saved = useMemo(
+    () => restaurants.filter((r) => wishlist.ids.has(r.id)),
+    [restaurants, wishlist.ids],
+  );
+  const onlyWishes = savedOnly && saved.length > 0;
+  const choices = onlyWishes ? saved : restaurants;
+  useEffect(() => {
+    if (!saved.length) setSavedOnly(false);
+  }, [saved.length]);
   const preferences = useMemo(
-    () => restaurantPreferences(restaurants, meals, size, additional, origin),
-    [restaurants, meals, size, additional, origin],
+    () => restaurantPreferences(choices, meals, size, additional, origin),
+    [choices, meals, size, additional, origin],
   );
   const { pool, excluded, byId, locatedCount, availableKey } = useMemo(() => {
     const pool = preferences.filter((row) => row.eligible);
@@ -66,16 +90,41 @@ export function TodayPage({
       availableKey: pool.map((row) => row.id).join(','),
     };
   }, [preferences]);
+  const [roll, setRoll] = useState<string[] | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
-  const [rolling, setRolling] = useState(false);
-  const [run, setRun] = useState<{ names: string[]; result: string } | null>(null);
+  const [offset, setOffset] = useState(0);
+  const shelf = useRef<HTMLElement>(null);
+  const [showShelf, setShowShelf] = useState(false);
+  useEffect(() => {
+    const observer = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          setShowShelf(true);
+          observer.disconnect();
+        }
+      },
+      // Skip the shelf heading. Fetch covers when the row below it reaches the viewport.
+      { root: document.getElementById('menu-pages'), rootMargin: '0px 0px -64px' },
+    );
+    observer.observe(shelf.current!);
+    return () => observer.disconnect();
+  }, []);
+  const ideas = useMemo(() => {
+    if (!showShelf) return [];
+    const options = pool.length ? pool : choices;
+    if (!origin) return inspiration(options);
+    return [...(pool.length ? pool : preferences)].sort(
+      (a, b) => (a.distanceKm ?? Infinity) - (b.distanceKm ?? Infinity),
+    );
+  }, [pool, choices, preferences, origin, showShelf]);
+  const batch = Array.from(
+    { length: Math.min(ideas.length, 4) },
+    (_, i) => ideas[(offset + i) % ideas.length],
+  );
   const [panel, setPanel] = useState<'available' | 'excluded' | null>(null);
   const [search, setSearch] = useState('');
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [optionsOpen, setOptionsOpen] = useState(false);
-  const viewport = useRef<HTMLDivElement>(null);
-  const strip = useRef<HTMLDivElement>(null);
-  const animation = useRef<Animation | null>(null);
   useEffect(() => {
     if (!visible) closeDistance();
     return () => {
@@ -119,191 +168,274 @@ export function TodayPage({
     }
   }
   useEffect(() => {
-    animation.current?.cancel();
-    setRolling(false);
-    setRun(null);
+    setRoll(null);
     setChosen(null);
-  }, [mode, availableKey]);
+    setOffset(0);
+  }, [mode, availableKey, onlyWishes, origin]);
   useEffect(() => {
-    if (!visible && rolling) {
-      animation.current?.cancel();
-      setRolling(false);
-      setRun(null);
-      setChosen(null);
-    }
+    if (!visible) setRoll(null);
   }, [visible]);
-  useLayoutEffect(() => {
-    if (!run || !strip.current || !viewport.current) return;
-    const node = strip.current;
-    const end = () =>
-      `translateY(-${(run.names.length - 1) * (viewport.current?.clientHeight || 0)}px)`;
-    node.style.transform = 'translateY(0)';
-    const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-    const motion = node.animate([{ transform: 'translateY(0)' }, { transform: end() }], {
-      duration: reduced ? 1 : 1600,
-      easing: 'cubic-bezier(.12,.72,.12,1)',
-      fill: 'forwards',
-    });
-    animation.current = motion;
-    motion.onfinish = () => {
-      node.style.transform = end();
-      motion.cancel();
-      setChosen(run.result);
-      setRolling(false);
-    };
-    let height = viewport.current.clientHeight;
-    const observer = new ResizeObserver(() => {
-      const next = viewport.current?.clientHeight;
-      if (next && next !== height) {
-        height = next;
-        if (motion.playState === 'running') motion.finish();
-        else node.style.transform = end();
-      }
-    });
-    observer.observe(viewport.current);
-    return () => {
-      observer.disconnect();
-      motion.cancel();
-    };
-  }, [run]);
   function draw() {
-    if (rolling) return;
-    const result = pickWeighted(preferences);
-    if (!result) return;
-    const previous = byId.get(chosen ?? '')?.name || '今天吃什么';
-    const names = [
-      previous,
-      ...Array.from({ length: 14 }, () => pool[Math.floor(Math.random() * pool.length)].name),
-      result.name,
-    ];
-    setRolling(true);
-    setRun({ names, result: result.id });
-  }
-  const selected = byId.get(chosen ?? '');
-  const selectedDistance = selected?.distanceKm;
-  const rows = useMemo(() => {
-    const term = search.trim().toLocaleLowerCase();
-    return (panel === 'excluded' ? excluded : pool).filter((row) =>
-      row.name.toLocaleLowerCase().includes(term),
+    if (roll) return;
+    const result = pickWeighted(
+      chosen && pool.length > 1 ? pool.filter((row) => row.id !== chosen) : pool,
     );
-  }, [panel, excluded, pool, search]);
+    if (!result) return;
+    setChosen(result.id);
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+    // Only the final row comes from the weighted draw. The rest are scenery.
+    const start = Math.floor(Math.random() * pool.length);
+    const names = Array.from({ length: 16 }, (_, i) => pool[(start + i) % pool.length].name);
+    if (names.at(-1) === result.name && pool.length > 1) names.pop();
+    setRoll(['', byId.get(chosen ?? '')?.name || '今天吃什么？', ...names, result.name, '']);
+  }
+  const selected = roll ? undefined : byId.get(chosen ?? '');
+  const date = new Date();
+  function summary() {
+    if (!ready) return '正在准备今天的菜单…';
+    if (!pool.length) {
+      if (onlyWishes) return '想吃的店最近都吃过了，试试其他店吧。';
+      return restaurants.length
+        ? '最近都吃过了，去调整选餐偏好吧。'
+        : '先添加一家饭店，开始选餐吧。';
+    }
+    return (
+      <>
+        <strong>{pool.length}</strong> 家可选
+        <span className="pool-note">
+          {excluded.length > 0 ? (
+            <>
+              已避开最近吃过的 <strong>{excluded.length}</strong> 家
+            </>
+          ) : (
+            '按你的口味挑一家'
+          )}
+        </span>
+        {origin && (
+          <span className="origin-note">{origin === yuquan ? '玉泉附近优先' : '近处优先'}</span>
+        )}
+      </>
+    );
+  }
+  const rows = panel ? searchPlaces(panel === 'excluded' ? excluded : pool, search) : [];
   return (
     <div className="choose-menu">
-      <PageHeading
-        number="01"
-        title="今天吃什么"
-        accessory={<ModeSwitch mode={mode} onChange={onMode} tour />}
-      />
-      <section className="daily-special" aria-label="今日推荐">
-        <MenuDoodle active={visible} />
-        <div className="special-margin">
-          <span className="menu-kicker">今日推荐</span>
-          <span className="menu-edition">
-            {new Intl.DateTimeFormat('zh-CN', { month: '2-digit', day: '2-digit' }).format(
-              new Date(),
+      <section className={'daily-special' + (selected ? ' has-pick' : '')} aria-label="今日推荐">
+        <div className="menu-overline">
+          <div className="menu-edition">
+            <span>今日推荐</span>
+            <time>
+              {date.getMonth() + 1} 月 {date.getDate()} 日
+            </time>
+          </div>
+          <div className="menu-choices">
+            <ModeSwitch mode={mode} onChange={onMode} />
+            {selected ? (
+              <button className="clear-pick" onClick={() => setChosen(null)}>
+                重新选餐
+              </button>
+            ) : (
+              saved.length > 0 && (
+                <button
+                  className="wish-draw"
+                  aria-pressed={onlyWishes}
+                  onClick={() => setSavedOnly(!onlyWishes)}
+                >
+                  <Heart fill={onlyWishes ? 'currentColor' : 'none'} />
+                  只抽想吃
+                </button>
+              )
             )}
-          </span>
+          </div>
         </div>
-        <div className="special-main">
-          <div className="special-topline">
-            <span>{mode === 'shared' ? '我们的聚餐菜单' : '我的今日菜单'}</span>
-            <span>{String(pool.length).padStart(2, '0')} 家待选</span>
-          </div>
-          <div className="reel-window" ref={viewport} aria-hidden="true">
-            {run ? (
-              <div ref={strip} className="menu-reel">
-                {run.names.map((name, i) => (
-                  <div key={i} className="reel-row">
-                    <span>{name}</span>
-                  </div>
-                ))}
-              </div>
-            ) : (
-              <div className="reel-row">
-                <span>
-                  把下一顿，
-                  <br />
-                  交给一点运气。
-                </span>
-              </div>
-            )}
-          </div>
-          <div role="status" className="sr-only">
-            {rolling ? '正在抽选饭店' : selected ? `推荐：${selected.name}` : ''}
-          </div>
-          <div className="special-bottomline">
-            {chosen && <span className="menu-stamp">就吃这家</span>}
-            {selected?.address && (
-              <span className="truncate text-sm text-muted-foreground">{selected.address}</span>
-            )}
-            {!rolling && selectedDistance != null && (
-              <span className="shrink-0 text-xs text-muted-foreground">
-                直线{formatDistance(selectedDistance)}
-              </span>
-            )}
-          </div>
-          <div className="special-actions">
-            <Button
-              className="draw-button"
-              data-tour="draw"
-              disabled={!ready || !pool.length || rolling || locating}
-              onClick={draw}
+        <div className="daily-content">
+          {selected ? (
+            <button
+              className="result-photo"
+              onClick={() => onOpen(selected.id)}
+              aria-label={'查看' + selected.name + '详情'}
             >
-              <DiceGlyph rolling={rolling} className="size-6" />
-              {rolling ? '正在挑选' : chosen ? '再摇一次' : '帮我选一家'}
-            </Button>
-            {chosen ? (
-              <Button
-                variant="outline"
-                data-tour="record-meal"
-                className="min-h-12 gap-2"
-                disabled={rolling}
-                onClick={() => onRecord(chosen)}
-              >
-                <Check className="size-4" />
-                今天吃这家
-              </Button>
-            ) : (
-              <Button
-                variant="ghost"
-                data-tour="record-meal"
-                className="min-h-12 gap-2"
-                disabled={!ready || rolling}
-                onClick={() => onRecord()}
-              >
-                <Plus className="size-4" />
-                记一顿
-              </Button>
-            )}
-          </div>
-          {ready && !pool.length && (
-            <div role="status" className="empty-candidates">
-              暂时没有可抽选的饭店。<button onClick={() => setSettingsOpen(true)}>调整窗口</button>
-              <a href="#places">管理饭店</a>
-            </div>
+              <img key={selected.id} src={selected.cover?.url || restaurantPlaceholder} alt="" />
+            </button>
+          ) : (
+            <MenuDoodle active={visible} />
           )}
+          <div className="hero-copy">
+            <div className="hero-message" aria-live="polite" aria-atomic="true">
+              {roll ? (
+                <div className="rolling">
+                  <span className="sr-only">正在抽选饭店</span>
+                  <div className="reel-window" aria-hidden="true">
+                    <div className="reel-strip" onAnimationEnd={() => setRoll(null)}>
+                      {roll.map((name, i) => (
+                        <div key={i}>{name}</div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : selected ? (
+                <div className="result-copy" key={selected.id}>
+                  <h1>
+                    <button onClick={() => onOpen(selected.id)}>
+                      {selected.name}
+                      <ChevronRight />
+                    </button>
+                  </h1>
+                  <p>
+                    <MapPin />
+                    {selected.distanceKm != null && (
+                      <span>直线 {formatDistance(selected.distanceKm)} · </span>
+                    )}
+                    {shortAddress(selected.address)}
+                  </p>
+                </div>
+              ) : (
+                <>
+                  <h1>
+                    把下一顿，
+                    <br />
+                    交给
+                    <span>
+                      一点运气
+                      <svg viewBox="0 0 194 16" preserveAspectRatio="none" aria-hidden="true">
+                        <path d="M3 11Q71 -2 191 9 Q105 5 25 15 L34 11Z" fill="currentColor" />
+                      </svg>
+                    </span>
+                    。
+                  </h1>
+                  <p>{summary()}</p>
+                </>
+              )}
+            </div>
+            <div className="hero-actions">
+              {roll ? (
+                <>
+                  <button className="draw-button" disabled>
+                    <Dice5 className="dice-rolling" />
+                    正在挑选
+                  </button>
+                  <button className="manual-button" onClick={() => setRoll(null)}>
+                    跳过动画
+                  </button>
+                </>
+              ) : selected ? (
+                <>
+                  <button className="draw-button" onClick={() => onRecord(selected.id)}>
+                    <Check />
+                    今天吃这家
+                  </button>
+                  {pool.length > 1 && (
+                    <button className="manual-button" onClick={draw}>
+                      <Dice5 />
+                      再摇一次
+                    </button>
+                  )}
+                </>
+              ) : ready && !pool.length ? (
+                onlyWishes ? (
+                  <button className="draw-button" onClick={() => setSavedOnly(false)}>
+                    从全部饭店选
+                  </button>
+                ) : (
+                  <a href="#places" className="draw-button">
+                    <MapPin />
+                    去找饭店
+                  </a>
+                )
+              ) : (
+                <>
+                  <button
+                    className="draw-button"
+                    disabled={!ready || !pool.length || locating}
+                    onClick={draw}
+                  >
+                    <Dice5 />
+                    帮我选一家
+                  </button>
+                  <button
+                    className="manual-button"
+                    disabled={!ready}
+                    onClick={() => {
+                      setSearch('');
+                      setPanel('available');
+                    }}
+                  >
+                    自己选一家 <ArrowRight />
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+        <div className="page-foot">
+          <button
+            className="see-shelf"
+            onClick={() =>
+              shelf.current?.scrollIntoView({
+                behavior: matchMedia('(prefers-reduced-motion: reduce)').matches
+                  ? 'instant'
+                  : 'smooth',
+              })
+            }
+          >
+            {origin ? '附近饭店' : onlyWishes ? '我的想吃' : '看看饭店'} <ChevronDown />
+          </button>
+          <button
+            className="pref-button"
+            aria-label="选餐偏好"
+            title="选餐偏好"
+            onClick={() => setOptionsOpen(true)}
+            disabled={!ready || !!roll}
+          >
+            <Settings2 />
+            <span>选餐偏好</span>
+          </button>
         </div>
       </section>
-      <div className="choose-quiet-tools">
-        <button
-          onClick={() => {
-            setSearch('');
-            setPanel('available');
-          }}
-          disabled={!ready || rolling}
-        >
-          自己选一家 <ArrowRight className="size-4" />
-        </button>
-        <button
-          data-tour="window"
-          onClick={() => setOptionsOpen(true)}
-          disabled={!ready || rolling}
-        >
-          <Settings2 className="size-4" />
-          选餐偏好
-          {origin && <span className="preference-dot" aria-label="已考虑距离" />}
-        </button>
-      </div>
+      <section ref={shelf} aria-label="选餐灵感" className="inspiration">
+        {showShelf && (
+          <>
+            <div className="shelf-heading">
+              <h2>{origin ? '离得近的店' : onlyWishes ? '我的想吃' : '换个口味'}</h2>
+              <div>
+                {ideas.length > 4 && (
+                  <button onClick={() => setOffset((offset + 4) % ideas.length)}>
+                    <RotateCw />
+                    换一批
+                  </button>
+                )}
+                <a href="#places" onClick={onAll}>
+                  全部饭店
+                  <ChevronRight />
+                </a>
+              </div>
+            </div>
+            <div className="place-grid" key={offset}>
+              {batch.map((r) => (
+                <PlaceCard
+                  key={r.id}
+                  restaurant={r}
+                  distance={byId.get(r.id)?.distanceKm}
+                  wishlist={wishlist}
+                  onOpen={onOpen}
+                />
+              ))}
+              {!ready &&
+                !batch.length &&
+                [0, 1, 2, 3].map((i) => (
+                  <div
+                    key={i}
+                    aria-hidden="true"
+                    className="aspect-[4/3] bg-muted rounded-2xl animate-pulse"
+                  />
+                ))}
+            </div>
+            {ready && !ideas.length && (
+              <p className="menu-empty">添加饭店后，这里会展示可以尝试的店。</p>
+            )}
+          </>
+        )}
+      </section>
       {optionsOpen && (
         <FormModal title="这一顿，怎么选" onClose={() => setOptionsOpen(false)}>
           <div className="choose-options">
@@ -352,7 +484,7 @@ export function TodayPage({
             >
               <LocateFixed className="size-5" />
               <span>考虑距离</span>
-              <small>{origin ? '已开启' : '未开启'}</small>
+              <small>{origin === yuquan ? '玉泉校区' : origin ? '当前位置' : '未开启'}</small>
               <ArrowRight className="size-4" />
             </button>
           </div>
@@ -365,7 +497,7 @@ export function TodayPage({
               近一些的饭店，机会稍多一点。仍以你的用餐喜好为主，最近吃过的继续避开。
             </p>
             <p className="text-xs leading-6 text-muted-foreground">
-              按直线距离估算；未标位置的饭店保持原权重。当前位置仅留在本次页面，15 分钟后失效。
+              按直线距离估算，未标位置的饭店保持原权重。起点只在本页保留 15 分钟。
             </p>
             {locatedCount ? (
               <p className="text-sm">{locatedCount} 家候选饭店已标位置</p>
@@ -400,6 +532,17 @@ export function TodayPage({
                 )}
                 {locating ? '正在定位…' : origin ? '更新当前位置' : '使用当前位置'}
               </Button>
+              <Button
+                variant="outline"
+                className="min-h-12 flex-1"
+                disabled={!locatedCount}
+                onClick={() => {
+                  setOrigin(yuquan);
+                  closeDistance();
+                }}
+              >
+                从玉泉校区出发
+              </Button>
               {origin && (
                 <Button
                   variant="outline"
@@ -419,6 +562,11 @@ export function TodayPage({
       {panel && (
         <FormModal
           title={panel === 'available' ? '今天的候选菜单' : '近期先换换口味'}
+          description={
+            panel === 'available'
+              ? '右侧是首次抽选概率，点店名就能记一顿。'
+              : '这些饭店暂时不参与抽选，仍可手动记一顿。'
+          }
           onClose={() => setPanel(null)}
         >
           <div className="relative my-4">
@@ -428,7 +576,7 @@ export function TodayPage({
             />
             <Input
               autoFocus
-              placeholder="搜索饭店"
+              placeholder="搜索饭店或地址"
               aria-label="搜索候选饭店"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
@@ -436,7 +584,7 @@ export function TodayPage({
             />
           </div>
           <div className="max-h-[50dvh] overflow-auto">
-            {rows.map((row, i) => (
+            {rows.map((row) => (
               <button
                 key={row.id}
                 className="candidate-row"
@@ -445,7 +593,14 @@ export function TodayPage({
                   onRecord(row.id);
                 }}
               >
-                <span className="menu-index">{String(i + 1).padStart(2, '0')}</span>
+                <span>
+                  <img
+                    src={row.cover?.url || restaurantPlaceholder}
+                    alt=""
+                    loading="lazy"
+                    className="size-11 object-cover rounded-xl"
+                  />
+                </span>
                 <span>{row.name}</span>
                 <span className="ml-auto flex shrink-0 flex-col items-end gap-1 text-xs text-muted-foreground">
                   {row.distanceKm != null && <span>{formatDistance(row.distanceKm)}</span>}

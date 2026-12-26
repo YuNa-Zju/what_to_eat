@@ -1,5 +1,9 @@
-import { lazy, Suspense, useId, useRef, useState } from 'react';
-import { ArrowUpRight, MapPin, Plus, Search, X } from 'lucide-react';
+import { lazy, Suspense, useId, useMemo, useRef, useState } from 'react';
+import { Heart, Map as MapIcon, LayoutGrid, MapPin, Plus, Search, X } from 'lucide-react';
+import { PlaceCard } from './place-card';
+import { LazyBoundary } from './lazy-boundary';
+import { searchPlaces } from '@/lib/discovery';
+import type { Wishlist } from '@/hooks/use-wishlist';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 import { FormModal } from './dialogs';
@@ -13,11 +17,15 @@ const RestaurantMap = lazy(() =>
 );
 export function RestaurantsPage({
   restaurants,
+  wishlist,
+  onOpen,
   ready,
   visible = true,
   onSave,
 }: {
   restaurants: Restaurant[];
+  wishlist: Wishlist;
+  onOpen: (id: string) => void;
   ready: boolean;
   visible?: boolean;
   onSave: (input: RestaurantInput, original?: Restaurant) => Promise<void>;
@@ -27,21 +35,22 @@ export function RestaurantsPage({
   const [editing, setEditing] = useState<Restaurant | 'new' | null>(null);
   const [preview, setPreview] = useState<Restaurant | null>(null);
   const previewTrigger = useRef<HTMLButtonElement | null>(null);
-  const filtered = restaurants.filter((r) =>
-    [r.name, r.address].join(' ').toLocaleLowerCase().includes(search.toLocaleLowerCase()),
+  const [savedOnly, setSavedOnly] = useState(false);
+  const filtered = useMemo(
+    () =>
+      searchPlaces(
+        savedOnly ? restaurants.filter((r) => wishlist.ids.has(r.id)) : restaurants,
+        search,
+      ),
+    [restaurants, savedOnly, wishlist.ids, search],
   );
+  const mapped = view === 'map' ? filtered.filter((r) => r.location).length : 0;
   return (
     <div className="restaurant-directory" data-view={view}>
       <PageHeading
-        number="04"
-        title="饭店目录"
+        title="找饭店"
         accessory={
-          <Button
-            data-tour="manage"
-            disabled={!ready}
-            onClick={() => setEditing('new')}
-            className="gap-2 min-h-11"
-          >
+          <Button disabled={!ready} onClick={() => setEditing('new')} className="gap-2 min-h-11">
             <Plus className="size-4" />
             添一家
           </Button>
@@ -54,76 +63,113 @@ export function RestaurantsPage({
             className="pointer-events-none absolute left-3.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground"
           />
           <Input
-            className="menu-search pl-7"
-            placeholder="找一家饭店"
+            className="menu-search min-h-12 pl-10 pr-10"
+            placeholder="搜店名、地址或商圈"
             aria-label="搜索饭店"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
           />
+          {search && (
+            <button
+              className="absolute right-1 top-1 p-2.5 text-muted-foreground"
+              aria-label="清空搜索"
+              onClick={() => setSearch('')}
+            >
+              <X className="size-5" />
+            </button>
+          )}
         </div>
-        <div className="mode-switch" aria-label="饭店显示方式">
+        <button
+          className="wish-filter"
+          aria-pressed={savedOnly}
+          title="本机想吃清单"
+          onClick={() => setSavedOnly(!savedOnly)}
+        >
+          <Heart fill={savedOnly ? 'currentColor' : 'none'} />
+          想吃
+        </button>
+        <div className="mode-switch" role="group" aria-label="饭店显示方式">
           {(['directory', 'map'] as const).map((v) => (
             <button key={v} aria-pressed={view === v} onClick={() => setView(v)}>
-              {v === 'directory' ? '目录' : '地图'}
+              {v === 'directory' ? (
+                <>
+                  <LayoutGrid />
+                  目录
+                </>
+              ) : (
+                <>
+                  <MapIcon />
+                  地图
+                </>
+              )}
             </button>
           ))}
         </div>
       </div>
-      {view === 'map' ? (
-        <Suspense fallback={<p className="py-10 text-muted-foreground">正在展开地图…</p>}>
-          <RestaurantMap
-            active={visible && !editing}
-            restaurants={filtered}
-            onSelect={(id) => setEditing(restaurants.find((r) => r.id === id) || null)}
-          />
-        </Suspense>
+      <div className="directory-count" role="status">
+        {savedOnly ? '本机想吃清单 · ' : ''}共 {filtered.length} 家饭店
+        {view === 'map' && mapped < filtered.length && '，其中 ' + mapped + ' 家已标位置'}
+      </div>
+      {view === 'map' && mapped === 0 && filtered.length > 0 && (
+        <p className="mb-4 text-sm text-muted-foreground">
+          这些饭店还没有地图位置，可以点铅笔补充。
+        </p>
+      )}
+      {view === 'map' && mapped > 0 ? (
+        <LazyBoundary fallback={<p role="alert">地图加载失败，可以切换到目录或刷新页面重试。</p>}>
+          <Suspense fallback={<p className="py-10 text-muted-foreground">正在展开地图…</p>}>
+            <RestaurantMap
+              active={visible && !editing}
+              restaurants={filtered}
+              onSelect={onOpen}
+              focusResults={!!search.trim() || savedOnly}
+            />
+          </Suspense>
+        </LazyBoundary>
       ) : (
-        <div className="menu-directory-list">
-          {filtered.map((r, i) => (
-            <div key={r.id} className="restaurant-entry">
-              <span className="menu-index">{String(i + 1).padStart(2, '0')}</span>
-              <button
-                type="button"
-                className="restaurant-cover-button"
-                data-has-photo={!!r.cover}
-                aria-label={r.cover ? `查看${r.name}的照片` : `为${r.name}添加照片`}
-                onClick={(event) => {
-                  if (!r.cover) {
-                    setEditing(r);
-                    return;
-                  }
-                  previewTrigger.current = event.currentTarget;
-                  setPreview(r);
-                }}
-              >
-                <img
-                  src={r.cover?.url || restaurantPlaceholder}
-                  alt=""
-                  loading="lazy"
-                  decoding="async"
-                  className="restaurant-thumb"
-                />
-              </button>
-              <button
-                type="button"
-                className="restaurant-details-button"
-                aria-label={`编辑${r.name}的资料`}
-                onClick={() => setEditing(r)}
-              >
-                <span className="min-w-0 flex-1">
-                  <strong className="restaurant-name">{r.name}</strong>
-                  {r.address && <span className="restaurant-address">{r.address}</span>}
-                </span>
-                <ArrowUpRight className="size-4 shrink-0 text-primary" />
-              </button>
-            </div>
+        <div className="place-grid">
+          {filtered.map((r) => (
+            <PlaceCard
+              key={r.id}
+              restaurant={r}
+              wishlist={wishlist}
+              onOpen={onOpen}
+              onEdit={() => setEditing(r)}
+              onPreview={(trigger) => {
+                if (!r.cover) {
+                  setEditing(r);
+                  return;
+                }
+                previewTrigger.current = trigger;
+                setPreview(r);
+              }}
+            />
           ))}
         </div>
       )}
       {!filtered.length && (
-        <p className="py-16 text-center text-muted-foreground">
-          {ready ? '没有匹配的饭店' : '正在载入菜单…'}
-        </p>
+        <div className="menu-empty">
+          <p>
+            {!ready
+              ? '正在载入菜单…'
+              : search.trim()
+                ? '没有匹配的饭店'
+                : savedOnly
+                  ? '点饭店照片上的爱心，把想吃的店留在这里'
+                  : '目录还是空的，添加第一家饭店吧'}
+          </p>
+          {(search || savedOnly) && (
+            <Button
+              variant="outline"
+              onClick={() => {
+                setSearch('');
+                setSavedOnly(false);
+              }}
+            >
+              查看全部饭店
+            </Button>
+          )}
+        </div>
       )}
       {preview?.cover && (
         <FormModal
@@ -216,6 +262,7 @@ function RestaurantEditor({
               },
               restaurant,
             );
+            uploads.markAttached(ids);
             onClose();
           } catch (e) {
             setError(e instanceof Error ? e.message : '保存失败');
@@ -327,18 +374,20 @@ function RestaurantEditor({
             </>
           )}
         </div>
-        <Suspense fallback={<p>正在展开地图…</p>}>
-          <RestaurantMap
-            selected={position}
-            initialQuery={restaurant?.address?.trim() ? '' : restaurant?.name || ''}
-            onPick={(point, addr) => {
-              if (!busy) {
-                setPosition(point);
-                if (addr) setAddress(addr);
-              }
-            }}
-          />
-        </Suspense>
+        <LazyBoundary fallback={<p role="alert">地图加载失败，仍可手动填写地址。</p>}>
+          <Suspense fallback={<p>正在展开地图…</p>}>
+            <RestaurantMap
+              selected={position}
+              initialQuery={restaurant?.address?.trim() ? '' : restaurant?.name || ''}
+              onPick={(point, addr) => {
+                if (!busy) {
+                  setPosition(point);
+                  if (addr) setAddress(addr);
+                }
+              }}
+            />
+          </Suspense>
+        </LazyBoundary>
         {error && (
           <p role="alert" className="text-sm text-destructive">
             {error}

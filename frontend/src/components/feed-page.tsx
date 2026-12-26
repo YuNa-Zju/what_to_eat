@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useFeedQuery } from '@/hooks/use-feed-query';
 import { useVoteIdentity } from '@/hooks/use-vote-identity';
@@ -7,7 +7,7 @@ import {
   ArrowDown,
   ArrowLeft,
   Search,
-  Settings,
+  SlidersHorizontal,
   X,
   MessageCircle,
   Pencil,
@@ -32,6 +32,7 @@ import { cn } from '@/lib/utils';
 
 export function FeedPage({
   restaurants,
+  initialRestaurant,
   scope,
   onClearScope,
   onBack,
@@ -42,11 +43,12 @@ export function FeedPage({
   onError,
 }: {
   restaurants: Restaurant[];
+  initialRestaurant: string;
   scope: FeedScope | null;
   onClearScope: () => void;
   onBack: () => void;
   visible: boolean;
-  onCompose: () => void;
+  onCompose: (id?: string) => void;
   onEdit: (post: Post) => void;
   onDelete: (post: Post) => void;
   onError: (error: string) => void;
@@ -54,7 +56,8 @@ export function FeedPage({
   const [search, setSearch] = useState('');
   const [query, setQuery] = useState('');
   const [composing, setComposing] = useState(false);
-  const [restaurant, setRestaurant] = useState('');
+  const [restaurant, setRestaurant] = useState(initialRestaurant);
+  const places = useMemo(() => new Map(restaurants.map((row) => [row.id, row])), [restaurants]);
   const [author, setAuthor] = useState('all');
   const [sort, setSort] = useState('latest');
   const [start, setStart] = useState('');
@@ -69,12 +72,11 @@ export function FeedPage({
     queryKey: ['feed', 'authors'],
     queryFn: ({ signal }) =>
       api<{ nickname: string; count: number }[]>('/posts/authors', { signal }),
-    enabled: visible,
-    refetchInterval: visible ? 30_000 : false,
+    enabled: visible && filterOpen,
   });
   const authors = authorsQuery.data || [];
   const invalidDates = !!start && !!end && start > end;
-  const scopeKey = JSON.stringify(scope);
+  const scopeKey = scope?.meal.id;
   const params = new URLSearchParams({ sort });
   if (query.trim()) params.set('q', query.trim());
   if (restaurant) params.set('restaurant_id', restaurant);
@@ -96,7 +98,7 @@ export function FeedPage({
   if (restaurant)
     chips.push({
       key: 'restaurant',
-      label: `饭店：${restaurants.find((row) => row.id === restaurant)?.name || '已不可用的饭店'}`,
+      label: `饭店：${places.get(restaurant)?.name || '已不可用的饭店'}`,
       clear: () => setRestaurant(''),
     });
   if (author !== 'all')
@@ -181,10 +183,15 @@ export function FeedPage({
               signal,
             }),
           ),
-        (state, updated) =>
-          request.isCurrent()
-            ? { ...state, posts: { ...state.posts, [updated.id]: updated } }
-            : state,
+        (state, updated) => {
+          const current = state.posts[updated.id];
+          if (!request.isCurrent() || !current) return state;
+          const { likes, dislikes, my_vote } = updated;
+          return {
+            ...state,
+            posts: { ...state.posts, [updated.id]: { ...current, likes, dislikes, my_vote } },
+          };
+        },
       );
       if (request.isCurrent() && sort === 'liked') void load();
     } catch (e) {
@@ -199,15 +206,13 @@ export function FeedPage({
   }
 
   return (
-    <div className="food-journal space-y-7">
+    <div className="food-journal space-y-5">
       <PageHeading
-        number="02"
         title="饭友食记"
         accessory={
           <Button
-            data-tour="share"
             className="min-h-11 gap-2"
-            onClick={onCompose}
+            onClick={() => onCompose(restaurant || undefined)}
             disabled={!restaurants.length}
           >
             <Plus className="size-4" />
@@ -247,8 +252,7 @@ export function FeedPage({
               {scope.mode === 'shared' ? '这次聚餐的分享' : '这顿本地用餐的分享'}
             </p>
             <h2 className="mt-1 break-words font-medium">
-              {restaurants.find((r) => r.id === scope.meal.restaurant_id)?.name || '用餐记录'} ·{' '}
-              {scope.meal.eaten_on}
+              {places.get(scope.meal.restaurant_id)?.name || '用餐记录'} · {scope.meal.eaten_on}
             </h2>
           </div>
           <div className="flex gap-1">
@@ -277,7 +281,7 @@ export function FeedPage({
           />
           <Input
             aria-label="搜索分享"
-            placeholder="搜索分享"
+            placeholder="搜饭店、菜名或饭友"
             value={search}
             maxLength={200}
             onChange={(e) => setSearch(e.target.value)}
@@ -300,7 +304,6 @@ export function FeedPage({
             </Button>
           )}
           <Button
-            data-tour="feed-filters"
             ref={filterButton}
             variant="ghost"
             size="icon"
@@ -313,7 +316,7 @@ export function FeedPage({
             aria-expanded={filterOpen}
             onClick={() => setFilterOpen(true)}
           >
-            <Settings className="size-5" />
+            <SlidersHorizontal className="size-5" />
             {advancedCount > 0 && (
               <span
                 aria-hidden="true"
@@ -363,7 +366,15 @@ export function FeedPage({
         />
       )}
       <div className="flex items-center justify-between border-b pb-3">
-        <p className="text-sm font-medium">餐桌上的新鲜事</p>
+        <div className="sort-links" role="group" aria-label="食记排序">
+          {feedSortOptions
+            .filter((o) => o.value !== 'oldest')
+            .map(({ value, label }) => (
+              <button key={value} aria-pressed={sort === value} onClick={() => setSort(value)}>
+                {label}
+              </button>
+            ))}
+        </div>
         <Button
           variant="ghost"
           className="touch-button text-muted-foreground"
@@ -389,6 +400,16 @@ export function FeedPage({
                   ? '没有找到匹配的分享'
                   : '暂无分享'}
           </h2>
+          {!failed && !invalidDates && (scope || restaurant || !filtered) && (
+            <Button
+              className="mt-4"
+              variant="outline"
+              disabled={!restaurants.length}
+              onClick={() => onCompose(restaurant || undefined)}
+            >
+              {scope || restaurant ? '给这家店写食记' : '写第一篇食记'}
+            </Button>
+          )}
         </div>
       )}
       <MasonryFeed>
@@ -437,16 +458,26 @@ export function FeedPage({
                 <button
                   type="button"
                   onClick={() => setRestaurant(post.restaurant_id)}
-                  className="inline-block min-h-9 max-w-full break-words rounded-full bg-secondary px-3 py-1.5 text-xs text-primary hover:bg-accent"
+                  className="inline-flex items-center gap-2 min-h-9 max-w-full rounded-full bg-secondary px-3 py-1.5 text-sm font-medium text-secondary-foreground hover:bg-accent"
                 >
-                  {restaurants.find((r) => r.id === post.restaurant_id)?.name || '饭店已不可用'}
+                  {places.get(post.restaurant_id)?.cover && (
+                    <img
+                      loading="lazy"
+                      alt=""
+                      className="size-7 -ml-1.5 shrink-0 rounded-full object-cover"
+                      src={places.get(post.restaurant_id)?.cover?.url}
+                    />
+                  )}
+                  <span className="truncate">
+                    {places.get(post.restaurant_id)?.name || '饭店已不可用'}
+                  </span>
                 </button>
                 <MealCost cents={post.cost_cents} />
               </div>
               {post.body && <Markdown>{post.body}</Markdown>}
               <PostPhotos
                 images={post.images}
-                restaurant={restaurants.find((r) => r.id === post.restaurant_id)?.name || '用餐'}
+                restaurant={places.get(post.restaurant_id)?.name || '用餐'}
               />
               <div className="mt-5 flex items-center gap-2 border-t pt-3">
                 <Button

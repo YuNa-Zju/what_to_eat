@@ -20,7 +20,6 @@ const meal = (id, restaurant, date) => ({
 });
 const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
 await context.addInitScript((content) => {
-  localStorage.setItem('what-to-eat:onboarding:v1', 'seen');
   localStorage.setItem('what-to-eat:local:v1', JSON.stringify(content.local));
   localStorage.setItem('what-to-eat:nickname:v1', content.nickname);
   localStorage.setItem(
@@ -161,7 +160,6 @@ try {
   // Seed legacy data before the app migrates it into its durable store.
   await derivedContext.addInitScript(
     (meals) => {
-      localStorage.setItem('what-to-eat:onboarding:v1', 'seen');
       localStorage.setItem(
         'what-to-eat:local:v1',
         JSON.stringify({ version: 1, window_size: 2, meals }),

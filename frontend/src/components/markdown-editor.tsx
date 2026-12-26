@@ -124,13 +124,13 @@ export function MarkdownEditor({
               };
             }}
             placeholder="用餐感受"
-            className="markdown-input min-h-60 resize-y rounded-none border-0 p-4 text-base leading-7 shadow-none focus-visible:ring-0 lg:min-h-72"
+            className="markdown-input min-h-32 resize-y rounded-none border-0 p-4 text-base leading-7 shadow-none focus-visible:ring-0 lg:min-h-44"
           />
         </div>
         <div
           id={`${id}-preview`}
           className={cn(
-            'min-h-60 min-w-0 overflow-x-auto p-4 lg:block lg:border-l',
+            'min-h-32 lg:min-h-44 min-w-0 overflow-x-auto p-4 lg:block lg:border-l',
             !preview && 'hidden',
           )}
         >

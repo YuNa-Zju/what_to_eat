@@ -16,7 +16,6 @@ export function PersonalSyncButton() {
         className="sync-trigger min-h-11 min-w-11 text-muted-foreground"
         aria-label="个人餐簿同步"
         title="个人餐簿同步"
-        data-tour="sync"
         onClick={() => setOpen(true)}
       >
         <Cloud className="size-[18px]" />

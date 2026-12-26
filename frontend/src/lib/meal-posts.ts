@@ -31,3 +31,17 @@ export function sortPosts(posts: Post[], sort: string): Post[] {
     return primary || b.created_at - a.created_at || b.id.localeCompare(a.id);
   });
 }
+
+// Apply only fields changed in the editor. A concurrent sync may have added post links.
+export function editLocalMeal(data: LocalData, initial: Meal, edited: Meal): LocalData {
+  const current = data.meals.find((row) => row.id === initial.id);
+  if (!current) throw new Error('这条记录已被删除，请关闭后查看最新记录');
+  const merged = { ...current };
+  for (const key of ['restaurant_id', 'eaten_on', 'rating', 'cost_cents'] as const) {
+    if (initial[key] === edited[key]) continue;
+    if (current[key] !== initial[key] && current[key] !== edited[key])
+      throw new Error('这条记录已在其他设备修改，请重新打开后编辑');
+    Object.assign(merged, { [key]: edited[key] });
+  }
+  return { ...data, meals: data.meals.map((row) => (row === current ? merged : row)) };
+}

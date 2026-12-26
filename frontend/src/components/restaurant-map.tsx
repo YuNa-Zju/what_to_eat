@@ -7,8 +7,8 @@ import type { Restaurant, RestaurantLocation } from '@/lib/types';
 import { Button } from './ui/button';
 import { Input } from './ui/input';
 
-// AMap POI B023B02GYJ: Zhejiang University Yuquan campus (GCJ-02).
-const YUQUAN_CENTER: [number, number] = [120.122946, 30.263776];
+import { shortAddress, yuquan } from '@/lib/discovery';
+const YUQUAN_CENTER: [number, number] = [yuquan.lng, yuquan.lat];
 const YUQUAN_ZOOM = 15;
 const NO_RESTAURANTS: Restaurant[] = [];
 
@@ -71,11 +71,13 @@ export function RestaurantMap({
   onPick,
   onSelect,
   active = true,
+  focusResults = false,
   initialQuery = '',
 }: {
   restaurants?: Restaurant[];
   selected?: RestaurantLocation | null;
   active?: boolean;
+  focusResults?: boolean;
   initialQuery?: string;
   onPick?: (location: RestaurantLocation, address?: string) => void;
   onSelect?: (id: string) => void;
@@ -97,6 +99,8 @@ export function RestaurantMap({
   const [ready, setReady] = useState(false),
     [error, setError] = useState(''),
     [attempt, setAttempt] = useState(0);
+  const wasFiltered = useRef(false);
+  const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState(initialQuery),
     [results, setResults] = useState<SearchResult[]>([]),
     [searching, setSearching] = useState(false);
@@ -156,6 +160,30 @@ export function RestaurantMap({
       map.current = null;
     };
   }, [active, attempt]);
+  useEffect(() => {
+    if (!ready || !active || !map.current) return;
+    if (callbacks.current.onPick) return;
+    if (!focusResults) {
+      if (wasFiltered.current) map.current.setZoomAndCenter(YUQUAN_ZOOM, YUQUAN_CENTER);
+      wasFiltered.current = false;
+      return;
+    }
+    wasFiltered.current = true;
+    const points = restaurants.flatMap((r) => (r.location ? [r.location] : []));
+    if (!points.length) return;
+    const first = points[0];
+    if (points.every((p) => p.lng === first.lng && p.lat === first.lat)) {
+      map.current.setZoomAndCenter(16, [first.lng, first.lat]);
+      return;
+    }
+    const lng = points.map((p) => p.lng),
+      lat = points.map((p) => p.lat);
+    const bounds = new sdk.current.Bounds(
+      [Math.min(...lng), Math.min(...lat)],
+      [Math.max(...lng), Math.max(...lat)],
+    );
+    map.current.setBounds(bounds, true, [54, 84, 38, 84]);
+  }, [ready, active, focusResults, restaurants]);
   useEffect(() => {
     if (!ready || !active || !map.current) return;
     const currentMap = map.current;
@@ -333,47 +361,72 @@ export function RestaurantMap({
   }
   return (
     <div className="restaurant-map">
-      <div className="mb-3 flex shrink-0 gap-2">
-        <Input
-          aria-label="搜索地图地点"
-          placeholder="搜索杭州的地址或饭店"
-          value={query}
-          onChange={(e) => setQuery(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
-              e.preventDefault();
-              search();
-            }
-          }}
-        />
-        <Button
-          type="button"
-          variant="outline"
-          aria-label="搜索地图"
-          disabled={!ready || searching}
-          onClick={search}
-        >
-          <Search className="size-4" />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          aria-label="回到玉泉校区"
-          title="回到玉泉校区"
-          disabled={!ready}
-          onClick={returnToYuquan}
-        >
-          <School className="size-4" />
-        </Button>
-        <Button
-          type="button"
-          variant="ghost"
-          aria-label="定位到我附近"
-          disabled={!ready}
-          onClick={locate}
-        >
-          <LocateFixed className="size-4" />
-        </Button>
+      <div className="map-actions mb-3 flex shrink-0 gap-2" data-open={searchOpen}>
+        {!onPick && (
+          <Button
+            type="button"
+            variant="ghost"
+            aria-label="搜索地图地点"
+            aria-expanded={searchOpen}
+            onClick={() => {
+              setSearchOpen(!searchOpen);
+              setResults([]);
+              generation.current++;
+            }}
+          >
+            {searchOpen ? <X className="size-4" /> : <Search className="size-4" />}
+          </Button>
+        )}
+        {(onPick || searchOpen) && (
+          <>
+            <Input
+              aria-label="搜索地图地点"
+              placeholder="搜索杭州的地址或饭店"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' && !e.nativeEvent.isComposing) {
+                  e.preventDefault();
+                  search();
+                }
+              }}
+            />
+            <Button
+              type="button"
+              variant="outline"
+              aria-label="搜索地图"
+              disabled={!ready || searching}
+              onClick={search}
+            >
+              <Search className="size-4" />
+            </Button>
+          </>
+        )}
+        {!searchOpen && (
+          <>
+            <Button
+              type="button"
+              variant="ghost"
+              aria-label="回到玉泉校区"
+              title="回到玉泉校区"
+              disabled={!ready}
+              onClick={returnToYuquan}
+            >
+              <School className="size-4" />
+              {!onPick && '玉泉校区'}
+            </Button>
+            <Button
+              type="button"
+              variant="ghost"
+              aria-label="定位到我附近"
+              disabled={!ready}
+              onClick={locate}
+            >
+              <LocateFixed className="size-4" />
+              {!onPick && '我的位置'}
+            </Button>
+          </>
+        )}
       </div>
       {!!results.length && (
         <div className="map-results">
@@ -394,6 +447,7 @@ export function RestaurantMap({
                   p.address,
                 );
                 setResults([]);
+                setSearchOpen(false);
               }}
             >
               <strong>{p.name}</strong>
@@ -444,7 +498,7 @@ export function RestaurantMap({
                   <img src={restaurant.cover?.url || restaurantPlaceholder} alt="" />
                   <span>
                     <strong>{restaurant.name}</strong>
-                    {restaurant.address && <small>{restaurant.address}</small>}
+                    {restaurant.address && <small>{shortAddress(restaurant.address)}</small>}
                   </span>
                 </button>
               ))}

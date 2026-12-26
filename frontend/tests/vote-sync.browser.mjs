@@ -197,7 +197,6 @@ try {
   for (let device = 0; device < 2; device++) {
     const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
     context.setDefaultTimeout(10_000);
-    await context.addInitScript(() => localStorage.setItem('what-to-eat:onboarding:v1', 'seen'));
     await successful(await context.request.get(`${origin}/api/health`), 'establish visitor cookie');
     contexts.push(context);
   }

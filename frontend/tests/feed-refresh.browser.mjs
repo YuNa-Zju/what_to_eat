@@ -8,7 +8,6 @@ const browser = await chromium.launch({
   ...(process.env.CHROMIUM_EXECUTABLE ? { executablePath: process.env.CHROMIUM_EXECUTABLE } : {}),
 });
 const context = await browser.newContext({ viewport: { width: 390, height: 844 } });
-await context.addInitScript(() => localStorage.setItem('what-to-eat:onboarding:v1', 'seen'));
 const newBody = '缓存回归的新分享';
 const oldPost = {
   id: 'old-post',
@@ -37,6 +36,16 @@ await context.route('**/api/**', async (route) => {
       assert.match(request.postData(), /缓存回归的新分享/);
       postRequests++;
       published = true;
+      const form = await new Response(request.postDataBuffer(), {
+        headers: request.headers(),
+      }).formData();
+      const payload = JSON.parse(form.get('payload'));
+      Object.assign(newPost, {
+        id: payload.id,
+        nickname: payload.nickname,
+        eaten_on: payload.eaten_on,
+        shared_meal_id: payload.record_meal ? 'meal' : null,
+      });
       body = newPost;
     } else {
       getRequests++;
@@ -54,7 +63,6 @@ page.on('pageerror', (error) => errors.push(error.message));
 async function crossScopeEditRegression() {
   const scopeContext = await browser.newContext({ viewport: { width: 390, height: 844 } });
   await scopeContext.addInitScript(() => {
-    localStorage.setItem('what-to-eat:onboarding:v1', 'seen');
     localStorage.setItem(
       'what-to-eat:local:v1',
       JSON.stringify({

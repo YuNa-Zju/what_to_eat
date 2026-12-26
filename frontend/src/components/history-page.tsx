@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react';
-import { ChevronDown, Pencil, Plus, Settings, Share2, Trash2, X } from 'lucide-react';
+import { ChevronDown, Pencil, SlidersHorizontal, Share2, Trash2, X } from 'lucide-react';
 import { Button } from './ui/button';
 import { Choice } from './ui/choice';
 import { DatePicker } from './ui/date-picker';
@@ -7,6 +7,7 @@ import { FormModal } from './dialogs';
 import { ModeSwitch, PageHeading } from './menu-layout';
 import { ratingText } from './meal-rating';
 import { MealCost } from './meal-cost';
+import restaurantPlaceholder from '@/assets/restaurant-placeholder.svg?no-inline';
 import { MealTrend } from './food-art';
 import { orderedMeals, today } from '@/lib/meals';
 import type { Meal, Mode, Restaurant } from '@/lib/types';
@@ -37,8 +38,8 @@ export function HistoryPage({
     [open, setOpen] = useState(false),
     [limit, setLimit] = useState(30);
   const { restaurant, rating, start, end } = filters;
-  const names = useMemo(() => new Map(restaurants.map((row) => [row.id, row.name])), [restaurants]);
-  const name = (id: string) => names.get(id) || '已不可用的饭店';
+  const places = useMemo(() => new Map(restaurants.map((row) => [row.id, row])), [restaurants]);
+  const name = (id: string) => places.get(id)?.name || '已不可用的饭店';
   const ordered = useMemo(() => orderedMeals(meals), [meals]);
   const filtered = useMemo(
     () =>
@@ -53,15 +54,21 @@ export function HistoryPage({
     [ordered, restaurant, rating, start, end],
   );
   useEffect(() => setLimit(30), [restaurant, rating, start, end, mode]);
-  const { countsByDay, restaurantCount } = useMemo(() => {
+  const { countsByDay, restaurantCount, paid, total } = useMemo(() => {
     const countsByDay = new Map<string, number>();
     const restaurants = new Set<string>();
-    for (const meal of meals) {
+    let paid = 0,
+      total = 0;
+    for (const meal of filtered) {
+      if (meal.cost_cents != null) {
+        paid++;
+        total += meal.cost_cents;
+      }
       countsByDay.set(meal.eaten_on, (countsByDay.get(meal.eaten_on) ?? 0) + 1);
       restaurants.add(meal.restaurant_id);
     }
-    return { countsByDay, restaurantCount: restaurants.size };
-  }, [meals]);
+    return { countsByDay, restaurantCount: restaurants.size, paid, total };
+  }, [filtered]);
   const currentDay = today();
   const timeline = useMemo(
     () =>
@@ -84,14 +91,10 @@ export function HistoryPage({
   ].filter(Boolean) as { key: keyof typeof filters; text: string }[];
   return (
     <div className="meal-ledger">
-      <PageHeading
-        number="03"
-        title="用餐账本"
-        accessory={<ModeSwitch mode={mode} onChange={onMode} />}
-      />
-      <div className="ledger-toolbar" data-tour="history">
+      <PageHeading title="用餐记录" accessory={<ModeSwitch mode={mode} onChange={onMode} />} />
+      <div className="ledger-toolbar">
         <span className="text-sm text-muted-foreground">
-          共 {meals.length} 顿 · {restaurantCount} 家饭店
+          共 {filtered.length} 顿 · {restaurantCount} 家饭店
         </span>
         <div className="flex gap-2">
           <Button
@@ -102,12 +105,8 @@ export function HistoryPage({
               setOpen(true);
             }}
           >
-            <Settings className="mr-2 size-4" />
+            <SlidersHorizontal className="mr-2 size-4" />
             筛选{chips.length ? ` · ${chips.length}` : ''}
-          </Button>
-          <Button onClick={onRecord} className="gap-2 min-h-11">
-            <Plus className="size-4" />
-            记一顿
           </Button>
         </div>
       </div>
@@ -146,6 +145,11 @@ export function HistoryPage({
                 onClick={() => onViewPosts(meal)}
                 aria-label={`查看 ${meal.eaten_on} ${name(meal.restaurant_id)} 的关联分享`}
               >
+                <img
+                  alt=""
+                  loading="lazy"
+                  src={places.get(meal.restaurant_id)?.cover?.url || restaurantPlaceholder}
+                />
                 <strong>{name(meal.restaurant_id)}</strong>
                 <span className="ledger-rating">{ratingText(meal.rating)}</span>
               </button>
@@ -191,8 +195,7 @@ export function HistoryPage({
       </div>
       {!filtered.length && (
         <div className="menu-empty">
-          <span className="font-menu text-5xl text-primary/30">· · ·</span>
-          <p>{meals.length ? '没有匹配的记录' : '账本还没有写下第一顿'}</p>
+          <p>{meals.length ? '没有匹配的记录' : '还没有用餐记录'}</p>
           {!meals.length && (
             <Button variant="outline" onClick={onRecord}>
               记下第一顿
@@ -205,20 +208,41 @@ export function HistoryPage({
           再看 30 条 · 共 {filtered.length} 条
         </Button>
       )}
-      {!!meals.length && (
-        <details key={mode} className="ledger-statistics group">
+      {!!filtered.length && (
+        <details
+          key={mode}
+          className="ledger-statistics group"
+          onToggle={(e) => {
+            if (e.currentTarget.open) e.currentTarget.scrollIntoView({ block: 'nearest' });
+          }}
+        >
           <summary>
-            <span>用餐统计</span>
+            <span>{chips.length ? '筛选结果统计' : '用餐统计'}</span>
             <ChevronDown className="size-4 transition-transform group-open:rotate-180" />
           </summary>
           <div className="stats-spread">
             <section>
               <h3 className="mb-5 font-medium">最近两周</h3>
-              <MealTrend counts={timeline} />
-              <div className="mt-3 flex justify-between text-xs text-muted-foreground">
-                <span>{timeline[0].label.slice(5)}</span>
-                <span>今天</span>
-              </div>
+              {timeline.some((day) => day.count) ? (
+                <>
+                  <MealTrend counts={timeline} />
+                  <div className="mt-3 flex justify-between text-xs text-muted-foreground">
+                    <span>{timeline[0].label.slice(5)}</span>
+                    <span>今天</span>
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-muted-foreground">
+                  近两周没有{chips.length ? '匹配的' : ''}用餐记录
+                </p>
+              )}
+            </section>
+            <section>
+              <h3 className="mb-5 font-medium">
+                {mode === 'shared' ? '聚餐总花费' : '个人总花费'}
+              </h3>
+              <p className="text-3xl font-semibold tabular-nums">¥{(total / 100).toFixed(2)}</p>
+              <p className="mt-3 text-sm text-muted-foreground">仅统计已填金额的 {paid} 顿</p>
             </section>
           </div>
         </details>

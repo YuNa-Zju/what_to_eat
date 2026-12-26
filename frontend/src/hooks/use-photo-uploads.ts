@@ -14,6 +14,7 @@ interface PhotoUpload {
   expiresAt?: number;
   task?: Promise<string>;
   controller: AbortController;
+  attached?: boolean;
 }
 
 function discard(id: string) {
@@ -78,7 +79,7 @@ export function usePhotoUploads() {
       for (const photo of jobs.current) {
         photo.controller.abort();
         URL.revokeObjectURL(photo.url);
-        discard(photo.id);
+        if (!photo.attached) discard(photo.id);
       }
       jobs.current = [];
     };
@@ -119,5 +120,8 @@ export function usePhotoUploads() {
     }
     return Promise.all(current.map((photo) => photo.task!));
   }
-  return { photos, add, remove, retry, readyIds };
+  function markAttached(ids: string[]) {
+    for (const photo of jobs.current) if (ids.includes(photo.id)) photo.attached = true;
+  }
+  return { photos, add, remove, retry, readyIds, markAttached };
 }
