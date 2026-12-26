@@ -87,8 +87,11 @@
       color 0.24s,
       box-shadow 0.25s;
   }
-  .draw-button:not(:disabled):hover svg {
+  .daily-special:not(.has-pick) .draw-button:not(:disabled):hover svg {
     rotate: 22deg;
+  }
+  .has-pick .draw-button:hover svg {
+    scale: 1.08;
   }
   .page-foot .pref-button:hover svg,
   .edit-place:hover svg {

@@ -106,7 +106,15 @@ try {
   assert.notEqual(first, second);
   assert.equal(await page.locator('.reel-strip').count(), 0);
   await page.emulateMedia({ reducedMotion: 'no-preference' });
-  await button('今天吃这家').click();
+  const confirmMeal = button('今天吃这家');
+  const check = confirmMeal.locator('svg');
+  const angle = () => check.evaluate((icon) => getComputedStyle(icon).rotate);
+  await page.mouse.move(0, 0);
+  const restingAngle = await angle();
+  await confirmMeal.hover();
+  await check.evaluate((icon) => Promise.all(icon.getAnimations().map((a) => a.finished)));
+  assert.equal(await angle(), restingAngle, 'hovering the confirmation must not tilt the check');
+  await confirmMeal.click();
   await button('饭店：' + second).waitFor();
   assert.equal(await dialog.getByPlaceholder('0.00').inputValue(), '');
   await button('喜欢').click();
